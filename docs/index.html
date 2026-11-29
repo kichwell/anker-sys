@@ -1964,6 +1964,7 @@ details[open] summary:before{content:"▾ "}
     ok('A 股不足时自动切到 H', d6.primary.legs.some(function (l) { return l.market === 'H'; }), legsText(d6.primary.legs));
     S.pos.lots[0].shares = sharesA0;
 
+    ok('财报数据已内嵌', (DATA.fin || []).length > 30, (DATA.fin || []).length + ' 期');
     ok('估值序列已内嵌', VAL.d.length > 1000 && VAL.pe[VAL.pe.length - 1] > 0 && VAL.ps[VAL.ps.length - 1] > 0,
       VAL.d.length + ' 天 ｜ PE ' + VAL.pe[VAL.pe.length - 1] + ' ｜ PS ' + VAL.ps[VAL.ps.length - 1]);
     ok('滚轮缩放且不滚页面', (function () {

@@ -60,6 +60,12 @@ def cmd_ingest(args) -> int:
         if os.path.abspath(path) != os.path.abspath(dst):
             shutil.copyfile(path, dst)
         print("  ✓ 写入 %d 条 → data/raw/%s" % (n, os.path.basename(dst)))
+    fin_csv = os.path.join(raw_dir, "anker_300866_finance.csv")
+    if (args.from_raw or not args.qfq) and os.path.exists(fin_csv):
+        frows = store.read_finance_csv(fin_csv)
+        if frows:
+            print("[finance] %d 期" % store.upsert_finance(con, frows))
+
     val_csv = os.path.join(raw_dir, "anker_300866_valuation.csv")
     if (args.from_raw or not args.qfq) and os.path.exists(val_csv):
         vrows = store.read_valuation_csv(val_csv)
