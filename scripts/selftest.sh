@@ -12,11 +12,11 @@ echo "== 2/4 数据校验 =="
 python3 -m src.cli verify | tail -2
 
 echo "== 3/4 零外部依赖 =="
-if grep -qE '(src|href)="https?://' platform/anker-platform.html; then
-  echo "✗ 产物引用了外部资源，违反不变量 #1"
+if grep -qE '<script[^>]+src="https?://|<link[^>]+href="https?://|url\(https?://' platform/anker-platform.html; then
+  echo "✗ 产物静态引用了外部资源，违反不变量 #1"
   exit 1
 fi
-echo "ok（无外部引用）"
+echo "ok（静态无外部资源；实时层仅运行时按需注入）"
 
 echo "== 4/4 浏览器断言 =="
 CHROME="${CHROME_BIN:-}"

@@ -20,12 +20,24 @@
 
 | # | 不变量 | 怎么验证 |
 |---|---|---|
-| 1 | 产物是**单个** HTML，零外部请求 | `! grep -qE 'https?://' platform/anker-platform.html` |
+| 1 | 产物是**单个** HTML，静态零外部资源，离线可用 | `./scripts/selftest.sh` 第 3 步 |
 | 2 | JS 引擎与 Python 参考实现**逐日一致**（1518/1518） | `?selftest` 的第一条断言 |
 | 3 | 自检 **10 条全过**，`document.title` 为 `SELFTEST fails=0` | `./scripts/selftest.sh` |
 | 4 | 数据校验通过 | `python3 -m src.cli verify` |
 | 5 | `platform/anker-platform.html` 由构建生成，**不可手改** | `python3 -m src.cli build --check` |
 | 6 | `config/position.json` 不入库；`docs/index.html` 是主人明确授权公开的持仓快照 | `git check-ignore config/position.json` 必须命中 |
+
+### 实时层（唯一允许的外部调用）
+
+页面打开时会注入两个 `<script>`（JSONP），失败必须静默降级为内嵌快照，**不得白屏、不得阻塞渲染**：
+
+| 用途 | 端点 | 降级 |
+|---|---|---|
+| A/H 行情 + 汇率 | `qt.gtimg.cn/q=sz300866,hk00668,whHKDCNY` | 用内嵌收盘数据 |
+| 新闻检索 | `search-api-web.eastmoney.com/search/jsonp` | 用 `data/news.json` 快照 |
+
+铁律：**价格实时，指标不实时**。状态分类、均线、ATR 一律基于最后一个收盘日；只有估值、权重、触发价用实时价。
+盘中拿一根未收盘的 K 线去重算 ATR 和状态，会把噪声当信号——这是设计上明确拒绝的。
 
 **第 2 条是整套架构的支点**：Python 的 `src/features.py` 是指标的参考实现，构建时把它的状态/ATR/RSI 写进 `data.json` 的 `ref`；JS 在页面加载时用自己的实现重算并逐日比对。只改一边，页面右上角立刻变红。
 

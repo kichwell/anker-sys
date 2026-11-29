@@ -117,6 +117,14 @@ details[open] summary:before{content:"▾ "}
 @media(max-width:900px){.split{grid-template-columns:1fr}}
 .list{font-size:12.5px;color:var(--tx2);line-height:1.8}
 .list b{color:var(--tx)}
+.news-row{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid #1b2331;font-size:12.5px;line-height:1.55}
+.news-row:last-child{border-bottom:0}
+.news-date{color:var(--tx3);white-space:nowrap;font-variant-numeric:tabular-nums;font-size:11.5px;padding-top:2px;min-width:82px}
+.news-title{flex:1;color:var(--tx);text-decoration:none}
+.news-title:hover{color:#7fbcff}
+.news-src{color:var(--tx3);font-size:11px;white-space:nowrap}
+.live-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--up);margin-right:5px;box-shadow:0 0 0 3px rgba(47,208,122,.15);animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
 </style>
 </head>
 <body>
@@ -131,6 +139,7 @@ details[open] summary:before{content:"▾ "}
     </div>
     <div class="top-right">
       <div class="pill" id="pillPos"></div>
+      <div class="pill" id="pillLive">—</div>
       <div class="pill" id="pillDate">—</div>
       <div class="pill" id="pillParity">—</div>
       <div class="pill" id="pillVer">—</div>
@@ -143,6 +152,7 @@ details[open] summary:before{content:"▾ "}
     <button data-tab="position">持仓</button>
     <button data-tab="rules">规则</button>
     <button data-tab="research">研究</button>
+    <button data-tab="news">新闻</button>
     <button data-tab="journal">日志</button>
   </nav>
 
@@ -151,6 +161,7 @@ details[open] summary:before{content:"▾ "}
   <div class="pane" id="pane-position"></div>
   <div class="pane" id="pane-rules"></div>
   <div class="pane" id="pane-research"></div>
+  <div class="pane" id="pane-news"></div>
   <div class="pane" id="pane-journal"></div>
 
   <div class="foot">

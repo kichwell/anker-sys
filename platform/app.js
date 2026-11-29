@@ -8,6 +8,104 @@
   var B = DATA.bars, N = B.c.length, REF = DATA.ref, RES = DATA.research;
   var H = DATA.hbars || { d: [], o: [], h: [], l: [], c: [], v: [] };
   var H_START = H.d.length ? H.d[0] : null;
+
+  /* ---------- 实时层：打开页面时拉取，失败自动降级为内嵌快照 ---------- */
+  var LIVE = { ok: false, a: null, h: null, fx: null, ts: '', err: '', at: 0 };
+  var NEWS_EMB = (DATA.news && DATA.news.items) || [];
+  var NEWS_LIVE = null;
+
+  function effA(i) { return (i === N - 1 && LIVE.ok && LIVE.a) ? LIVE.a : B.c[i]; }
+  function effH(i) { return (i === N - 1 && LIVE.ok && LIVE.h) ? LIVE.h : hPriceAt(i); }
+  function effFx() { return (LIVE.ok && LIVE.fx) ? LIVE.fx : S.pos.fx; }
+
+  function loadLive() {
+    var s = document.createElement('script');
+    s.src = 'https://qt.gtimg.cn/q=sz300866,hk00668,whHKDCNY&_=' + Date.now();
+    s.onerror = function () { LIVE.ok = false; LIVE.err = '请求失败'; renderHeader(); };
+    s.onload = function () {
+      try {
+        if (typeof v_sz300866 === 'undefined') throw new Error('无返回');
+        var fa = String(v_sz300866).split('~');
+        LIVE.a = parseFloat(fa[3]);
+        LIVE.ts = (fa[30] || '').replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$2-$3 $4:$5:$6');
+        if (typeof v_hk00668 !== 'undefined') LIVE.h = parseFloat(String(v_hk00668).split('~')[3]);
+        if (typeof v_whHKDCNY !== 'undefined') LIVE.fx = parseFloat(String(v_whHKDCNY).split('~')[3]);
+        LIVE.ok = !!LIVE.a && !isNaN(LIVE.a);
+        LIVE.at = Date.now();
+        if (!LIVE.ok) LIVE.err = '解析失败';
+      } catch (e) { LIVE.ok = false; LIVE.err = e.message; }
+      renderHeader();
+      renderDecision();
+      if (S.tab === 'position') renderPosition();
+      if (S.tab === 'market') renderDayStats();
+    };
+    document.head.appendChild(s);
+    setTimeout(function () {
+      if (!LIVE.ok && !LIVE.err) { LIVE.err = '超时'; renderHeader(); }
+    }, 6000);
+  }
+
+  function todayStr() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function liveText() {
+    if (LIVE.ok) {
+      var isToday = LIVE.ts.slice(0, 10) === todayStr();
+      if (isToday) return { cls: 'pill', html: '<span class="live-dot"></span>实时 ' + LIVE.ts.slice(11) };
+      return { cls: 'pill', html: '<span class="muted">● 收盘 ' + LIVE.ts.slice(5, 16) + '</span>' };
+    }
+    if (LIVE.err) return { cls: 'pill', html: '<span class="muted">○ 快照 ' + B.d[N - 1].slice(5) + '</span>' };
+    return { cls: 'pill', html: '<span class="muted">○ 连接中…</span>' };
+  }
+
+  function loadNewsLive() {
+    window.__ankerNews = function (d) {
+      try {
+        var arr = (d && d.result && d.result.cmsArticleWebOld) || [];
+        var seen = {}, out = [];
+        arr.forEach(function (it) {
+          var title = (it.title || '').replace(/<[^>]+>/g, '').trim();
+          var body = (it.content || '').replace(/<[^>]+>/g, '').trim();
+          if (!title || seen[title]) return;
+          if (!/安克|300866|00668|Anker/i.test(title)) return;
+          seen[title] = 1;
+          out.push({
+            date: it.date || '', title: title, source: it.mediaName || '',
+            url: it.url || '', summary: body.slice(0, 120), tag: classifyNews(title), kind: 'news'
+          });
+        });
+        if (out.length) { NEWS_LIVE = out; if (S.tab === 'news') renderNews(); }
+      } catch (e) { }
+    };
+    var param = {
+      uid: '', keyword: '安克创新', type: ['cmsArticleWebOld'],
+      client: 'web', clientType: 'web', clientVersion: 'curr',
+      param: { cmsArticleWebOld: { searchScope: 'default', sort: 'default', pageIndex: 1, pageSize: 100, preTag: '', postTag: '' } }
+    };
+    var s = document.createElement('script');
+    s.src = 'https://search-api-web.eastmoney.com/search/jsonp?cb=__ankerNews&param=' +
+      encodeURIComponent(JSON.stringify(param));
+    document.head.appendChild(s);
+    setTimeout(function () {
+      var m = el('newsMeta'); if (m && !NEWS_LIVE) m.textContent = '实时刷新失败，显示内嵌快照';
+    }, 8000);
+  }
+
+  function classifyNews(t) {
+    var R = [['财报', ['业绩', '财报', '中报', '年报', '季报', '营收', '净利', '预告', '扣非']],
+      ['关税', ['关税', '301', '贸易', '制裁', '出口管制']],
+      ['产品', ['发布', '新品', '众筹', 'CES', '首销', '开售', '产品']],
+      ['资金', ['减持', '增持', '回购', '解禁', '大宗', '股东', '募资']],
+      ['机构', ['调研', '评级', '目标价', '研报', '买入', '覆盖']],
+      ['经营', ['成立', '收购', '投资', '产能', '扩张', '收缩', '合作', '订单']],
+      ['股价', ['涨停', '跌停', '涨超', '跌超', '创新高', '创新低']]];
+    for (var i = 0; i < R.length; i++) {
+      for (var j = 0; j < R[i][1].length; j++) if (t.indexOf(R[i][1][j]) >= 0) return R[i][0];
+    }
+    return '其他';
+  }
   var R_DEF = DATA.defaults.rules, P_DEF = DATA.defaults.position;
   var STATE_LIST = R_DEF.state.states;
   var LS = 'anker.platform.v2';
@@ -141,7 +239,7 @@
   }
 
   function valuate(idx) {
-    var pA = B.c[idx], pH = hPriceAt(idx), fx = S.pos.fx, R = S.rules;
+    var pA = effA(idx), pH = effH(idx), fx = effFx(), R = S.rules;
     var a = S.pos.lots.find(function (x) { return x.market === 'A'; }) || { shares: 0, cost: 0 };
     var h = S.pos.lots.find(function (x) { return x.market === 'H'; }) || { shares: 0, cost: 0 };
     var vA = a.shares * pA, vH = h.shares * pH * fx;
@@ -158,7 +256,7 @@
   }
 
   function premAt(idx) {
-    var pA = B.c[idx], pH = hPriceAt(idx) * S.pos.fx;
+    var pA = effA(idx), pH = effH(idx) * effFx();
     return pA ? pH / pA - 1 : 0;
   }
 
@@ -535,6 +633,8 @@
     el('subtitle').textContent = 'A 股 + 港股通 · 交易日 ' + DATA.meta.start + ' → ' + DATA.meta.end + ' · ' + N + ' 根K线';
     el('pillDate').innerHTML = '<b>' + d + '</b>' + (last ? '' : ' <span class="amber">回放</span>');
     el('pillVer').textContent = '契约 v' + S.rules._meta.version;
+    var lv = liveText(), pl = el('pillLive');
+    if (pl) { pl.className = lv.cls; pl.innerHTML = lv.html; pl.title = LIVE.ok ? ('行情源：腾讯财经 ｜ ' + LIVE.ts) : (LIVE.err || '快照'); }
     var pp = el('pillPos');
     if (pp) {
       var st = (S.pos._meta || {}).status || 'ASSUMED';
@@ -559,6 +659,7 @@
     var acls = p.kind === '止损' ? 'a-stop' : (p.kind === '加仓' ? 'a-buy' : (p.kind === '观察' ? 'a-hold' : 'a-sell'));
 
     h.push('<div class="card"><h2>今日状态 <span class="tag">' + B.d[S.idx] + '</span></h2>');
+    if (LIVE.ok) h.push('<div class="note" style="margin-bottom:10px">价格与触发价用实时行情（' + LIVE.ts + '）；状态、均线、ATR 基于 ' + B.d[N - 1] + ' 收盘，不因盘中波动重算。</div>');
     h.push('<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px">');
     h.push('<span class="state-badge s-' + f.state + '">● ' + f.state + '</span>');
     h.push('<span class="note" style="max-width:620px">' + stateNote(f.state) + '</span></div>');
@@ -594,7 +695,7 @@
     D.triggers.forEach(function (t) {
       h.push('<tr><td>' + t.type + '</td><td class="num"><b>' + fmt(t.a) + '</b></td><td class="num">' + fmt(t.h) + '</td><td class="num">' + (t.legs || '—') + '</td><td class="muted">' + t.note + '</td></tr>');
     });
-    h.push('</tbody></table><div class="hint">H 股价按 A 股同比例推演；股数为卖出该市场时的数量。</div></div>');
+    h.push('</tbody></table><div class="hint">' + (LIVE.ok ? 'A/H 现价来自实时行情（' + LIVE.ts + '）' : 'H 股价取自 00668.HK 收盘') + '；股数为卖出该市场时的数量。</div></div>');
 
     // 风险
     h.push('<div class="card"><h2>风险预算</h2><div class="list">');
@@ -986,6 +1087,47 @@
     };
   }
 
+
+  /* ================= 渲染：新闻 ================= */
+  function newsList() {
+    var base = NEWS_LIVE ? NEWS_LIVE.slice() : [];
+    base = base.concat(NEWS_EMB);
+    var seen = {}, out = [];
+    base.forEach(function (it) {
+      if (it && it.title && !seen[it.title]) { seen[it.title] = 1; out.push(it); }
+    });
+    out.sort(function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); });
+    return out.slice(0, 80);
+  }
+
+  function renderNews() {
+    var items = newsList();
+    var live = !!NEWS_LIVE;
+    var meta = live ? '<span class="up">● 实时</span> 东方财富检索'
+      : ((DATA.news && DATA.news.fetched_at) ? '快照 · ' + DATA.news.fetched_at : '无数据');
+    var h = [];
+    h.push('<div class="card"><h2>新闻与公告 <span class="tag" id="newsMeta">' + meta + '</span></h2>');
+    h.push('<div class="note" style="margin-bottom:12px">标题命中「安克 / 300866 / 00668」才收录；公告是交易所披露的镜像。'
+      + '只展示事实（时间、标题、来源、原文链接），不做情绪打分，也不据此给买卖建议。</div>');
+    h.push('<div id="newsList">');
+    items.forEach(function (it) {
+      var d = (it.date || '');
+      var shown = d.length > 10 ? d.slice(5, 16) : d.slice(5);
+      h.push('<div class="news-row">'
+        + '<span class="news-date">' + esc(shown) + '</span>'
+        + '<span class="chip">' + esc(it.tag || '其他') + '</span>'
+        + '<a class="news-title" href="' + esc(it.url || '#') + '" target="_blank" rel="noopener noreferrer">' + esc(it.title) + '</a>'
+        + '<span class="news-src">' + esc(it.source || '') + '</span>'
+        + '</div>');
+    });
+    if (!items.length) h.push('<div class="note">暂无数据。</div>');
+    h.push('</div></div>');
+    h.push('<div class="card"><h2>以原文为准</h2><div class="note">本页是聚合镜像，可能有延迟或遗漏。'
+      + '公告请查 <a href="https://www.cninfo.com.cn/new/disclosure/stock?stockCode=300866" target="_blank" rel="noopener noreferrer" style="color:#7fbcff">巨潮资讯 300866</a>'
+      + ' ；港股公告请查 <a href="https://www.hkexnews.hk/" target="_blank" rel="noopener noreferrer" style="color:#7fbcff">HKEXnews</a>。</div></div>');
+    el('pane-news').innerHTML = h.join('');
+  }
+
   /* ================= 生命周期 ================= */
   function save() {
     try { localStorage.setItem(LS, JSON.stringify({ pos: S.pos, rules: S.rules, trades: S.trades, v: DATA.meta.version })); } catch (e) { }
@@ -1002,7 +1144,7 @@
   }
 
   function renderAll() {
-    renderHeader(); renderDecision(); renderMarket(); renderPosition(); renderRules(); renderResearch(); renderJournal();
+    renderHeader(); renderDecision(); renderMarket(); renderPosition(); renderRules(); renderResearch(); renderNews(); renderJournal();
     switchTab(S.tab);
   }
 
@@ -1016,6 +1158,7 @@
       p.classList.toggle('active', p.id === 'pane-' + t);
     });
     if (t === 'market') { renderChart(); }
+    if (t === 'news') { if (!NEWS_LIVE) loadNewsLive(); renderNews(); }
   }
 
   document.getElementById('tabs').onclick = function (e) {
@@ -1035,6 +1178,8 @@
   if (h0 && document.getElementById('pane-' + h0)) S.tab = h0;
   S.parity = checkParity();
   renderAll();
+  loadLive();
+  setInterval(function () { if (!document.hidden) loadLive(); }, 60000);
 
   // 暴露给外部自检
   window.__ANKER__ = { parity: S.parity, idx: function () { return S.idx; }, decide: function (i) { return decide(i || S.idx); } };
@@ -1082,6 +1227,8 @@
     ok('A 股不足时自动切到 H', d6.primary.legs.some(function (l) { return l.market === 'H'; }), legsText(d6.primary.legs));
     S.pos.lots[0].shares = sharesA0;
 
+    ok('新闻快照已内嵌', NEWS_EMB.length >= 10, NEWS_EMB.length + ' 条');
+    ok('新闻面板可渲染', (function () { try { renderNews(); return true; } catch (e) { return false; } })(), '');
     ok('不重复渲染报错', true, 'tabs=' + document.querySelectorAll('.pane').length);
 
     var fails = T.filter(function (x) { return x.indexOf('FAIL') === 0; }).length;

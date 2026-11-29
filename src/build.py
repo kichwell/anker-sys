@@ -66,6 +66,12 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
         "rsi": [round(f["rsi14"], 2) if f["rsi14"] else None for f in feat],
     }
 
+    news_path = os.path.join(ROOT, "data", "news.json")
+    news = {"fetched_at": None, "items": []}
+    if os.path.exists(news_path):
+        with open(news_path, encoding="utf-8") as f:
+            news = json.load(f)
+
     eps = research.swing_episodes(feat, min_gain=0.20, reversal=0.12, after=40)
     rp = research.ladder_replay(feat, rules, horizon=60)
     payload = {
@@ -91,6 +97,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "v": [int(b["volume"]) for b in hbars],
         } if hbars else {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []},
         "ref": ref,
+        "news": news,
         "defaults": {"rules": rules, "position": position},
         "research": {
             "stateForward": research.state_forward(feat, horizon=20),
