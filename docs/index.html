@@ -650,7 +650,7 @@ details[open] summary:before{content:"▾ "}
     '区间震荡': '#8b93a7', '破位下行': '#ff5a68', '超跌': '#a78bfa', '数据不足': '#333c4d'
   };
   var VIEW = { start: 0, end: 1 };
-  var MEAS = null, SC = null, _raf = null;
+  var MEAS = null, SC = null, _raf = null, DRAG = null;
   var HIX = {}, HF = null, INTRA_SEQ = 0, INTRA_CACHE = {};
   var SER_CACHE = {};
 
@@ -906,30 +906,29 @@ details[open] summary:before{content:"▾ "}
   }
 
   function bindChart(wrap) {
-    var drag = null;
 
     wrap.onpointerdown = function (e) {
       if (!SC) return;
       var k = idxAt(e.clientX);
-      drag = {
+      DRAG = {
         mode: e.shiftKey ? 'measure' : 'pan',
         x0: e.clientX, y0: e.clientY, start0: VIEW.start, end0: VIEW.end, anchor: k, moved: false
       };
-      if (drag.mode === 'measure') { MEAS = { anchor: k, cur: k }; S.idx = ser()[k].ref; paintCursor(); }
+      if (DRAG.mode === 'measure') { MEAS = { anchor: k, cur: k }; S.idx = ser()[k].ref; paintCursor(); }
       try { wrap.setPointerCapture(e.pointerId); } catch (err) { }
       e.preventDefault();
     };
 
     wrap.onpointermove = function (e) {
-      if (!drag) { hover(e); return; }
-      if (!drag.moved && Math.abs(e.clientX - drag.x0) < 4 && Math.abs(e.clientY - drag.y0) < 4) return;
-      drag.moved = true;
+      if (!DRAG) { hover(e); return; }
+      if (!DRAG.moved && Math.abs(e.clientX - DRAG.x0) < 4 && Math.abs(e.clientY - DRAG.y0) < 4) return;
+      DRAG.moved = true;
 
-      if (drag.mode === 'pan') {
+      if (DRAG.mode === 'pan') {
         var per = (SC.i1 - SC.i0) / Math.max(1, SC.cw);
-        var d = Math.round((drag.x0 - e.clientX) * per);
-        VIEW.start = drag.start0 + d;
-        VIEW.end = drag.end0 + d;
+        var d = Math.round((DRAG.x0 - e.clientX) * per);
+        VIEW.start = DRAG.start0 + d;
+        VIEW.end = DRAG.end0 + d;
         clampView();
         if (!_raf) _raf = requestAnimationFrame(function () {
           _raf = null;
@@ -947,9 +946,9 @@ details[open] summary:before{content:"▾ "}
     };
 
     function endDrag(e) {
-      if (!drag) return;
-      var mode = drag.mode, moved = drag.moved;
-      drag = null;
+      if (!DRAG) return;
+      var mode = DRAG.mode, moved = DRAG.moved;
+      DRAG = null;
       try { wrap.releasePointerCapture(e.pointerId); } catch (err) { }
       if (moved) {
         if (mode === 'measure') { renderHeader(); renderDecision(); renderDayStats(); }
@@ -966,7 +965,7 @@ details[open] summary:before{content:"▾ "}
       openIntraday(ser()[idxAt(e.clientX)].ref);
     };
 
-    wrap.onpointerleave = function () { if (!drag) { var t = el('tip'); if (t) t.style.opacity = 0; } };
+    wrap.onpointerleave = function () { if (!DRAG) { var t = el('tip'); if (t) t.style.opacity = 0; } };
 
     wrap.onwheel = function (e) {
       if (!SC) return;
@@ -1394,17 +1393,33 @@ details[open] summary:before{content:"▾ "}
   /* ---------- 持仓摘要（并入行情页） ---------- */
   function positionCardHTML() {
     var v = valuate(S.idx);
-    var total = v.equity || 1;
-    var sw = Math.max(0, Math.min(100, v.wStock * 100));
+    var lotA = S.pos.lots[0], lotH = S.pos.lots[1];
+    var pnlA = v.vA - v.cA, pnlH = v.vH - v.cH;
+    var pctA = v.cA ? pnlA / v.cA : null, pctH = v.cH ? pnlH / v.cH : null;
     var confirmed = S.pos._meta && S.pos._meta.status === 'CONFIRMED';
+    var sw = Math.max(0, Math.min(100, v.wStock * 100));
     var h = [];
     h.push('<div class="card"><h2>持仓 <span class="tag">' + (confirmed ? '已确认' : '待确认') + '</span></h2>');
-    h.push('<div class="grid g4">');
+
+    h.push('<table><thead><tr><th>市场</th><th class="num">股数</th><th class="num">成本</th><th class="num">现价</th><th class="num">市值(CNY)</th><th class="num">盈亏</th></tr></thead><tbody>');
+    h.push('<tr><td>A 股</td><td class="num">' + lotA.shares + '</td><td class="num">' + fmt(lotA.cost, 3) + '</td><td class="num">' + fmt(v.pA) +
+      '</td><td class="num">' + yuan(v.vA) + '</td><td class="num ' + cls(pnlA) + '">' + (pnlA >= 0 ? '+' : '') + yuan(pnlA) +
+      ' <span class="muted">(' + pct(pctA) + ')</span></td></tr>');
+    h.push('<tr><td>港股通</td><td class="num">' + lotH.shares + '</td><td class="num">' + fmt(lotH.cost, 3) + ' <span class="muted">HKD</span></td><td class="num">' + fmt(v.pH) +
+      ' <span class="muted">HKD</span></td><td class="num">' + yuan(v.vH) + '</td><td class="num ' + cls(pnlH) + '">' + (pnlH >= 0 ? '+' : '') + yuan(pnlH) +
+      ' <span class="muted">(' + pct(pctH) + ')</span></td></tr>');
+    h.push('<tr style="border-top:1px solid var(--line2)"><td><b>合计</b></td><td class="num"><b>' + (lotA.shares + lotH.shares) + '</b></td><td class="num"><b>' + yuan(v.cost) +
+      '</b></td><td class="num muted">—</td><td class="num"><b>' + yuan(v.stock) + '</b></td><td class="num ' + cls(v.pnl) + '"><b>' + (v.pnl >= 0 ? '+' : '') + yuan(v.pnl) +
+      '</b> <span class="muted">(' + pct(v.cost ? v.pnl / v.cost : null) + ')</span></td></tr>');
+    h.push('</tbody></table>');
+
+    h.push('<div class="grid g4" style="margin-top:16px">');
     h.push(kv('持仓市值', money(v.stock), 'A ' + money(v.vA) + ' ｜ H ' + money(v.vH), ''));
-    h.push(kv('总权益', money(v.equity), '现金 ' + money(v.cash), ''));
-    h.push(kv('浮动盈亏', money(v.pnl), pct(v.cost ? v.pnl / v.cost : null), cls(v.pnl)));
-    h.push(kv('股票 / 现金', pctp(v.wStock, 0) + ' / ' + pctp(v.wCash, 0), '政策 85% / 15%', (v.wStock || 0) > 0.87 ? 'amber' : ''));
+    h.push(kv('现金', money(v.cash), '占总权益 ' + pctp(v.wCash), ''));
+    h.push(kv('总权益', money(v.equity), '股票 + 现金', ''));
+    h.push(kv('浮动盈亏', (v.pnl >= 0 ? '+' : '') + money(v.pnl), pct(v.cost ? v.pnl / v.cost : null), cls(v.pnl)));
     h.push('</div>');
+
     h.push('<div class="bar" style="margin-top:14px;height:9px;background:#1c2534">' +
       '<i style="width:' + sw.toFixed(1) + '%;background:linear-gradient(90deg,#4da3ff,#2f6bd8)"></i></div>');
     h.push('<div class="hint">股票 ' + pctp(v.wStock) + '（目标 85%）｜ 现金 ' + pctp(v.wCash) + '（目标 15%）' +
@@ -1412,11 +1427,11 @@ details[open] summary:before{content:"▾ "}
 
     h.push('<details style="margin-top:12px"><summary>编辑持仓</summary>');
     h.push('<div class="grid g3" style="margin-top:12px">');
-    h.push(field('A 股股数', 'inA_shares', S.pos.lots[0].shares, 'number'));
-    h.push(field('A 股成本（元）', 'inA_cost', S.pos.lots[0].cost, 'number'));
+    h.push(field('A 股股数', 'inA_shares', lotA.shares, 'number'));
+    h.push(field('A 股成本（元）', 'inA_cost', lotA.cost, 'number'));
     h.push(field('A 股现价', 'inA_price', B.c[S.idx], 'number', true));
-    h.push(field('H 股股数', 'inH_shares', S.pos.lots[1].shares, 'number'));
-    h.push(field('H 股成本（HKD）', 'inH_cost', S.pos.lots[1].cost, 'number'));
+    h.push(field('H 股股数', 'inH_shares', lotH.shares, 'number'));
+    h.push(field('H 股成本（HKD）', 'inH_cost', lotH.cost, 'number'));
     h.push(field('H 股现价（HKD）', 'inH_price', S.pos.h_price, 'number'));
     h.push(field('汇率 HKD/CNY', 'inFx', S.pos.fx, 'number'));
     h.push(field('现金（CNY）', 'inCash', S.pos.cash, 'number'));
@@ -1803,6 +1818,23 @@ details[open] summary:before{content:"▾ "}
     ok('A 股不足时自动切到 H', d6.primary.legs.some(function (l) { return l.market === 'H'; }), legsText(d6.primary.legs));
     S.pos.lots[0].shares = sharesA0;
 
+    ok('拖动可平移多根K线', (function () {
+      try {
+        S.tf = 'D'; S.market = 'A'; setRange(); VIEW.start = 300; VIEW.end = 700;
+        renderChart(false);
+        var wrap = el('chartWrap'), r = wrap.getBoundingClientRect(), y = r.top + 150;
+        var before = VIEW.start;
+        wrap.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 800, clientY: y, bubbles: true, pointerId: 7 }));
+        for (var d = -60; d >= -360; d -= 60) {
+          wrap.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 800 + d, clientY: y, bubbles: true, pointerId: 7 }));
+          renderChart(true); // 模拟 rAF 重绘：这一步以前会把 drag 状态冲掉
+        }
+        wrap.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + 440, clientY: y, bubbles: true, pointerId: 7 }));
+        var moved = Math.abs(VIEW.start - before);
+        setRange(); renderChart(false);
+        return moved > 30;
+      } catch (e) { return false; }
+    })(), '');
     ok('区间测量可渲染', (function () {
       MEAS = { anchor: N - 40, cur: N - 1 }; renderChart(true); paintCursor();
       var l = el('measLayer'), t = el('mTxt2');
