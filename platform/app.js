@@ -788,19 +788,29 @@
 
     wrap.onpointerleave = function () { if (!DRAG) { var t = el('tip'); if (t) t.style.opacity = 0; } };
 
-    wrap.onwheel = function (e) {
+    /* 滚轮缩放：非被动监听 + 以指针为中心 + 边界收敛。
+       用 addEventListener({passive:false}) 而不是 onwheel，确保第一次就能 preventDefault。 */
+    if (wrap._wheel) wrap.removeEventListener('wheel', wrap._wheel);
+    wrap._wheel = function (e) {
       if (!SC) return;
       e.preventDefault();
-      var d = (e.deltaY || e.deltaX) > 0 ? -1 : 1;
+      e.stopPropagation();
+      var a = ser();
       var span = VIEW.end - VIEW.start;
-      var step = Math.max(1, Math.round(span * 0.15)) * d;
-      var mid = Math.round((VIEW.start + VIEW.end) / 2);
-      VIEW.start = Math.max(0, Math.min(ser().length - span, mid - Math.round((span + step) / 2)));
-      VIEW.end = VIEW.start + Math.max(10, span + step);
-      clampView();
+      var dir = (e.deltaY || e.deltaX) > 0 ? 1 : -1;   // 向下 = 缩小
+      var newSpan = Math.round(span * (1 + 0.18 * dir));
+      newSpan = Math.max(20, Math.min(a.length, newSpan));
+      if (newSpan === span) return;                     // 已经到边界，只吞掉事件不重绘
+      var k = idxAt(e.clientX);
+      var ratio = span > 1 ? Math.max(0, Math.min(1, (k - VIEW.start) / span)) : 0.5;
+      var start = Math.round(k - ratio * newSpan);
+      start = Math.max(0, Math.min(a.length - newSpan, start));
+      VIEW.start = start;
+      VIEW.end = start + newSpan;
       renderChart(true);
       paintCursor();
     };
+    wrap.addEventListener('wheel', wrap._wheel, { passive: false });
   }
 
   var _dt = null;
@@ -1639,6 +1649,18 @@
     ok('A 股不足时自动切到 H', d6.primary.legs.some(function (l) { return l.market === 'H'; }), legsText(d6.primary.legs));
     S.pos.lots[0].shares = sharesA0;
 
+    ok('滚轮缩放且不滚页面', (function () {
+      try {
+        S.tf = 'D'; S.market = 'A'; setRange(); renderChart(false);
+        var wrap = el('chartWrap'), r = wrap.getBoundingClientRect();
+        var before = VIEW.end - VIEW.start;
+        var ev = new WheelEvent('wheel', { deltaY: -120, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true });
+        var notCanceled = wrap.dispatchEvent(ev);
+        var after = VIEW.end - VIEW.start;
+        setRange(); renderChart(false);
+        return !notCanceled && after < before;
+      } catch (e) { return false; }
+    })(), '');
     ok('拖动可平移多根K线', (function () {
       try {
         S.tf = 'D'; S.market = 'A'; setRange(); VIEW.start = 300; VIEW.end = 700;
