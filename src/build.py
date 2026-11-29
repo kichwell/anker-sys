@@ -53,11 +53,14 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
 
     hbars = store.load_bars(con, adj="hk", code="00668")
     rules = store.load_rules()
-    # position.json 被 gitignore，CI 里没有；回退到已授权公开的快照，保证构建结果一致
-    if os.path.exists(os.path.join(store.CONFIG_DIR, "position.json")):
-        position = store.load_position()
+    # docs 一律用"已授权公开"的快照，保证本机与 CI 构建字节一致；
+    # 其他产物用本地 position.json（不存在时同样回退）。
+    published = os.path.join(store.CONFIG_DIR, "position.published.json")
+    local = os.path.join(store.CONFIG_DIR, "position.json")
+    if docs or not os.path.exists(local):
+        position = store.load_json(published)
     else:
-        position = store.load_json(os.path.join(store.CONFIG_DIR, "position.published.json"))
+        position = store.load_position()
     if public and not docs:
         position = _public_position(position)
 
