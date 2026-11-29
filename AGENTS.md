@@ -35,6 +35,7 @@
 |---|---|---|
 | A/H 行情 + 汇率 | `qt.gtimg.cn/q=sz300866,hk00668,whHKDCNY` | 用内嵌收盘数据 |
 | 新闻检索 | `search-api-web.eastmoney.com/search/jsonp` | 用 `data/news.json` 快照 |
+| 当天分时（双击） | `push2his.eastmoney.com/.../kline/get?klt=5` | 退化为「日线上下文」视图 |
 
 铁律：**价格实时，指标不实时**。状态分类、均线、ATR 一律基于最后一个收盘日；只有估值、权重、触发价用实时价。
 盘中拿一根未收盘的 K 线去重算 ATR 和状态，会把噪声当信号——这是设计上明确拒绝的。
