@@ -1,5 +1,7 @@
 # 安克创新 A+H · 交易纪律平台
 
+**在线地址：https://kichwell.github.io/anker-sys/**
+
 一个**单文件 HTML**。双击打开就能用，不联网、不装环境、不上传数据 —— 行情、引擎、界面全部内嵌在 `platform/anker-platform.html` 里（169 KB）。
 
 - 持仓：A 股 `300866` + 港股通，合并按人民币计价
