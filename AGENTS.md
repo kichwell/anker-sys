@@ -39,7 +39,7 @@ platform/
   app.js          # 全部逻辑：指标 → 状态 → 决策 → 渲染。约 1200 行
   data.json       # 构建产物：行情 + 参考特征 + 研究结论（勿手改）
   anker-platform.html          # 私人版产物（gitignore，含真实持仓）
-  anker-platform-public.html   # 公开版产物（持仓清零，可发布）
+  anker-platform-public.html   # 清零版产物（make pub-safe）
 
 src/
   store.py        # SQLite、CSV 读取、5 项数据校验、配置加载
@@ -53,7 +53,7 @@ config/
   position.example.json  # 空模板（入库）
   position.json   # 真实持仓（gitignore）
 
-docs/index.html   # GitHub Pages 用的公开版（构建产物，需入库）
+docs/index.html   # GitHub Pages 发布快照（含真实持仓，主人已授权公开）
 scripts/          # build.sh / selftest.sh
 ```
 
@@ -63,10 +63,11 @@ scripts/          # build.sh / selftest.sh
 
 ```bash
 make build        # 生成私人版 HTML
-make pub          # 生成公开版 + 拷贝到 docs/index.html
+make pub          # 生成 docs/index.html（含真实持仓）
+make pub-safe     # 生成持仓清零版
 make test         # 数据校验 + 无头浏览器 9 条断言
 make serve        # 起本地服务，手机同 WiFi 可访问
-make check        # 产物是否与源码同步
+make check        # docs/index.html 是否与源码同步
 ```
 
 ---

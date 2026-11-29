@@ -499,10 +499,12 @@
     el('pillVer').textContent = '契约 v' + S.rules._meta.version;
     var pp = el('pillPos');
     if (pp) {
-      var assumed = !S.pos._meta || S.pos._meta.status !== 'CONFIRMED';
+      var st = (S.pos._meta || {}).status || 'ASSUMED';
       var totalShares = (S.pos.lots || []).reduce(function (a, l) { return a + (l.shares || 0); }, 0);
-      pp.className = 'pill' + (assumed ? ' warn' : '');
-      pp.textContent = assumed ? (totalShares ? '⚠ 持仓为假设值' : '⚠ 未录入持仓') : '✓ 持仓已确认';
+      var txt = st === 'CONFIRMED' ? '✓ 持仓已确认'
+        : (totalShares ? '⚠ 成本已录 · H 价待确认' : '⚠ 未录入持仓');
+      pp.className = 'pill' + (st === 'CONFIRMED' ? '' : ' warn');
+      pp.textContent = txt;
       pp.style.display = '';
     }
     var p = S.parity || checkParity();
