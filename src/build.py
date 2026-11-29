@@ -75,7 +75,6 @@ def build(public: bool = False, check: bool = False) -> str:
             "n": len(bars),
             "version": rules["_meta"]["version"],
             "public": public,
-            "built": __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M"),
         },
         "bars": _compact(bars),
         "ref": ref,
