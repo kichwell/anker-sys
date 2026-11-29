@@ -1,0 +1,15 @@
+{
+  "_meta": {
+    "status": "DEMO",
+    "note": "模板文件，不含真实持仓。本地使用时把 config/position.json 建出来（该文件已被 .gitignore 忽略）。",
+    "as_of": "2026-11-27"
+  },
+  "cash": 0,
+  "fx": 0.92,
+  "h_price": 0,
+  "opened": null,
+  "lots": [
+    { "market": "A", "shares": 0, "cost": 0 },
+    { "market": "H", "shares": 0, "cost": 0 }
+  ]
+}

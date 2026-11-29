@@ -1,0 +1,136 @@
+"""构建脚本：把行情、参考特征、研究结论和前端资源打包成一个自包含 HTML。
+
+两个产物：
+  platform/anker-platform.html         私人版，内嵌真实持仓，禁止发布
+  platform/anker-platform-public.html  公开版，持仓清零，可上传公网
+
+所有功能都在单个 HTML 里：无 CDN、无网络请求、无服务器依赖。
+"""
+import json
+import os
+from typing import Dict, List
+
+from . import features, research, store
+
+ROOT = store.ROOT
+PLATFORM = os.path.join(ROOT, "platform")
+OUT_PRIVATE = os.path.join(PLATFORM, "anker-platform.html")
+OUT_PUBLIC = os.path.join(PLATFORM, "anker-platform-public.html")
+DATA_JSON = os.path.join(PLATFORM, "data.json")
+
+
+def _compact(bars: List[Dict]) -> Dict:
+    return {
+        "d": [b["date"] for b in bars],
+        "o": [round(b["open"], 2) for b in bars],
+        "h": [round(b["high"], 2) for b in bars],
+        "l": [round(b["low"], 2) for b in bars],
+        "c": [round(b["close"], 2) for b in bars],
+        "v": [int(b["volume"]) for b in bars],
+        "t": [round(b["turnover"], 3) for b in bars],
+    }
+
+
+def _public_position(position: Dict) -> Dict:
+    """公开版：清零股数与成本，保留汇率与 H 价假设，避免泄露真实仓位。"""
+    p = json.loads(json.dumps(position))
+    p["cash"] = 0
+    p["opened"] = None
+    for lot in p.get("lots", []):
+        lot["shares"] = 0
+        lot["cost"] = 0
+    p.setdefault("_meta", {})["status"] = "DEMO"
+    p["_meta"]["note"] = "公开演示版：持仓已清零。真实持仓只在本地 position.json 中。"
+    return p
+
+
+def build(public: bool = False, check: bool = False) -> str:
+    con = store.connect()
+    bars = store.load_bars(con, adj="qfq")
+    if not bars:
+        raise SystemExit("数据库为空，先跑 ingest")
+
+    rules = store.load_rules()
+    position = store.load_position()
+    if public:
+        position = _public_position(position)
+
+    feat = features.compute(bars, rules)
+    states = rules["state"]["states"]
+    idx = {s: i for i, s in enumerate(states)}
+    ref = {
+        "state": [idx.get(f["state"], -1) for f in feat],
+        "atr": [round(f["atr14"], 3) if f["atr14"] else None for f in feat],
+        "rsi": [round(f["rsi14"], 2) if f["rsi14"] else None for f in feat],
+    }
+
+    eps = research.swing_episodes(feat, min_gain=0.20, reversal=0.12, after=40)
+    rp = research.ladder_replay(feat, rules, horizon=60)
+    payload = {
+        "meta": {
+            "code": "300866",
+            "name": "安克创新",
+            "start": bars[0]["date"],
+            "end": bars[-1]["date"],
+            "n": len(bars),
+            "version": rules["_meta"]["version"],
+            "public": public,
+            "built": __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M"),
+        },
+        "bars": _compact(bars),
+        "ref": ref,
+        "defaults": {"rules": rules, "position": position},
+        "research": {
+            "stateForward": research.state_forward(feat, horizon=20),
+            "episodes": eps,
+            "episodeSummary": {
+                "n": len(eps),
+                "avg_gain": (sum(e["gain"] for e in eps) / len(eps)) if eps else 0,
+                "avg_days": (sum(e["days"] for e in eps) / len(eps)) if eps else 0,
+                "after20": (sum(e["after_20d"] for e in eps) / len(eps)) if eps else 0,
+                "after40": (sum(e["after_40d"] for e in eps) / len(eps)) if eps else 0,
+                "avg_mdd": (sum(e["mdd_after"] for e in eps) / len(eps)) if eps else 0,
+            },
+            "replay": {k: v for k, v in rp.items() if k != "trades"},
+            "replayTrades": rp.get("trades", [])[-12:],
+        },
+    }
+
+    with open(os.path.join(PLATFORM, "template.html"), encoding="utf-8") as f:
+        tpl = f.read()
+    with open(os.path.join(PLATFORM, "app.js"), encoding="utf-8") as f:
+        app = f.read()
+
+    blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    blob = blob.replace("</", "<\\/")
+    html = tpl.replace("/*__DATA__*/", blob).replace("/*__APP__*/", app)
+
+    out = OUT_PUBLIC if public else OUT_PRIVATE
+    if check:
+        if not os.path.exists(out):
+            print("✗ %s 不存在，需要 build" % os.path.relpath(out, ROOT))
+            raise SystemExit(1)
+        with open(out, encoding="utf-8") as f:
+            old = f.read()
+        if old != html:
+            print("✗ %s 与源码不一致，需要重新 build" % os.path.relpath(out, ROOT))
+            raise SystemExit(1)
+        print("✓ %s 与源码一致" % os.path.relpath(out, ROOT))
+        return out
+
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(html)
+    if not public:
+        with open(DATA_JSON, "w", encoding="utf-8") as f:
+            f.write(blob)
+
+    print("已生成 %s%s" % (os.path.relpath(out, ROOT), "（公开版）" if public else ""))
+    print("  行情 %d 条 ｜ %s → %s" % (len(bars), bars[0]["date"], bars[-1]["date"]))
+    print("  数据 %.0f KB ｜ 引擎 %.0f KB ｜ 合计 %.0f KB" % (
+        len(blob) / 1024, len(app) / 1024, len(html) / 1024))
+    print("  校验基准: %d 天状态 / ATR / RSI" % len(ref["state"]))
+    return out
+
+
+if __name__ == "__main__":
+    build()

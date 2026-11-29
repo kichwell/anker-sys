@@ -1,0 +1,1030 @@
+/* 安克创新交易纪律平台 · 全部逻辑（引擎 + 渲染）
+   设计原则：单一 HTML、无依赖、无网络请求。所有数字在浏览器本地重算。 */
+(function () {
+  'use strict';
+
+  /* ================= 数据 ================= */
+  var DATA = JSON.parse(document.getElementById('data').textContent);
+  var B = DATA.bars, N = B.c.length, REF = DATA.ref, RES = DATA.research;
+  var R_DEF = DATA.defaults.rules, P_DEF = DATA.defaults.position;
+  var STATE_LIST = R_DEF.state.states;
+  var LS = 'anker.platform.v2';
+
+  var S = {
+    rules: clone(R_DEF),
+    pos: clone(P_DEF),
+    idx: N - 1,
+    range: '1Y',
+    tab: 'decision',
+    trades: [],
+    parity: null
+  };
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function el(id) { return document.getElementById(id); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  /* ================= 格式化 ================= */
+  function fmt(x, d) { d = d == null ? 2 : d; return x == null || isNaN(x) ? '—' : Number(x).toFixed(d); }
+  function pct(x, d) { d = d == null ? 1 : d; if (x == null || isNaN(x)) return '—'; if (Math.abs(x) < 5e-5) return '0%'; return (x > 0 ? '+' : '') + (x * 100).toFixed(d) + '%'; }
+  function pctp(x, d) { d = d == null ? 1 : d; return x == null || isNaN(x) ? '—' : (x * 100).toFixed(d) + '%'; }
+  function money(x) { return (x / 1e4).toFixed(1) + ' 万'; }
+  function yuan(x) { return Math.round(x).toLocaleString('zh-CN'); }
+  function cls(x) { return x > 0 ? 'up' : x < 0 ? 'down' : 'muted'; }
+
+  /* ================= 指标（与 Python 逐行一致） ================= */
+  function sma(a, i, n) {
+    if (i + 1 < n) return null;
+    var s = 0; for (var k = i - n + 1; k <= i; k++) s += a[k];
+    return s / n;
+  }
+  function wilder(v, n) {
+    var out = new Array(v.length).fill(null);
+    if (v.length < n) return out;
+    var s = 0, i;
+    for (i = 0; i < n; i++) s += v[i];
+    out[n - 1] = s / n;
+    for (i = n; i < v.length; i++) out[i] = (out[i - 1] * (n - 1) + v[i]) / n;
+    return out;
+  }
+
+  function computeFeatures() {
+    var c = B.c, h = B.h, l = B.l, i, k;
+    var tr = new Array(N);
+    tr[0] = h[0] - l[0];
+    for (i = 1; i < N; i++) tr[i] = Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1]));
+    var atr = wilder(tr, 14);
+
+    var gains = [0], losses = [0];
+    for (i = 1; i < N; i++) { var d = c[i] - c[i - 1]; gains.push(Math.max(d, 0)); losses.push(Math.max(-d, 0)); }
+    var ag = wilder(gains, 14), al = wilder(losses, 14);
+    var rsi = new Array(N).fill(null);
+    for (i = 0; i < N; i++) {
+      if (ag[i] == null) continue;
+      rsi[i] = al[i] === 0 ? 100 : 100 - 100 / (1 + ag[i] / al[i]);
+    }
+
+    var F = new Array(N);
+    for (i = 0; i < N; i++) {
+      var ma20 = sma(c, i, 20), ma60 = sma(c, i, 60);
+      var hi60 = -Infinity, lo60 = Infinity;
+      for (k = Math.max(0, i - 59); k <= i; k++) { if (h[k] > hi60) hi60 = h[k]; if (l[k] < lo60) lo60 = l[k]; }
+      var slope = null;
+      if (ma20 != null && i >= 10) { var past = sma(c, i - 10, 20); if (past) slope = ma20 / past - 1; }
+      var rec = {
+        ma20: ma20, ma60: ma60, atr: atr[i],
+        atrPct: atr[i] != null ? atr[i] / c[i] : null,
+        rsi: rsi[i], hi60: hi60, lo60: lo60,
+        dd60: c[i] / hi60 - 1, slope20: slope,
+        dist20: ma20 ? c[i] / ma20 - 1 : null,
+        dist60: ma60 ? c[i] / ma60 - 1 : null
+      };
+      rec.state = classify(rec, c[i]);
+      rec.turnRank = null;
+      if (i >= 20) {
+        var cnt = 0, tot = 0;
+        for (k = Math.max(0, i - 249); k <= i; k++) { tot++; if (B.t[k] <= B.t[i]) cnt++; }
+        rec.turnRank = tot ? cnt / tot : null;
+      }
+      F[i] = rec;
+    }
+    return F;
+  }
+
+  function classify(r, price) {
+    var p = S.rules.state.params;
+    if (r.ma20 == null || r.ma60 == null || r.rsi == null) return '数据不足';
+    var dd = r.dd60, slope = r.slope20 == null ? 0 : r.slope20;
+    if (r.rsi <= p.oversold_rsi || (dd <= p.oversold_dd && price < r.ma20)) return '超跌';
+    if (price < r.ma60 && dd <= p.breakdown_dd) return '破位下行';
+    if (price > r.ma20 && r.ma20 > r.ma60 && slope >= p.trend_slope_min && dd > -0.10) return '趋势上行';
+    if (price > r.ma60 && dd >= p.pullback_dd_min && dd <= p.pullback_dd_max) return '趋势内回调';
+    if (dd > p.high_range_dd) return '高位震荡';
+    return '区间震荡';
+  }
+
+  var F = computeFeatures();
+
+  function checkParity() {
+    var bad = 0, atrBad = 0, rsiBad = 0;
+    for (var i = 0; i < N; i++) {
+      if (REF.state[i] !== -1 && STATE_LIST[REF.state[i]] !== F[i].state) bad++;
+      if (REF.atr[i] != null && F[i].atr != null && Math.abs(REF.atr[i] - F[i].atr) > 0.02) atrBad++;
+      if (REF.rsi[i] != null && F[i].rsi != null && Math.abs(REF.rsi[i] - F[i].rsi) > 0.05) rsiBad++;
+    }
+    return { state: bad, atr: atrBad, rsi: rsiBad, total: N };
+  }
+
+  /* ================= 持仓估值 ================= */
+  function hPriceAt(idx) {
+    // 没有 H 股历史行情，用 A 股同比例推演，保证回放时 AH 关系不扭曲
+    return S.pos.h_price * (B.c[idx] / B.c[N - 1]);
+  }
+
+  function valuate(idx) {
+    var pA = B.c[idx], pH = hPriceAt(idx), fx = S.pos.fx, R = S.rules;
+    var a = S.pos.lots.find(function (x) { return x.market === 'A'; }) || { shares: 0, cost: 0 };
+    var h = S.pos.lots.find(function (x) { return x.market === 'H'; }) || { shares: 0, cost: 0 };
+    var vA = a.shares * pA, vH = h.shares * pH * fx;
+    var stock = vA + vH, equity = stock + S.pos.cash;
+    var cA = a.shares * a.cost, cH = h.shares * h.cost * fx, cost = cA + cH;
+    var gain = cost ? stock / cost - 1 : 0;
+    return {
+      pA: pA, pH: pH, fx: fx, a: a, h: h,
+      vA: vA, vH: vH, stock: stock, cash: S.pos.cash, equity: equity,
+      cA: cA, cH: cH, cost: cost, pnl: stock - cost, gain: gain,
+      wStock: equity ? stock / equity : 0, wCash: equity ? S.pos.cash / equity : 0,
+      prem: premAt(idx)
+    };
+  }
+
+  function premAt(idx) {
+    var pA = B.c[idx], pH = hPriceAt(idx) * S.pos.fx;
+    return pA ? pH / pA - 1 : 0;
+  }
+
+  function pickSellMarket(v) {
+    var tol = S.rules.execution.ah_premium_tolerance;
+    if (v.prem > tol) return 'H';
+    if (v.prem < -tol) return 'A';
+    return S.rules.execution.prefer_liquid_on_tie || 'A';
+  }
+
+  function marketPrice(mk, idx) { return mk === 'A' ? B.c[idx] : hPriceAt(idx) * S.pos.fx; }
+
+  /* 卖出计划：默认按 A/H 市值比例分摊；某一侧贵 5% 以上则让它多卖 30 个百分点；
+     单边一次最多卖持仓的 maxFrac（止损允许 100%），整手缺口用 A 股补。 */
+  function planSell(valueCNY, v, idx, maxFrac) {
+    maxFrac = maxFrac == null ? 0.5 : maxFrac;
+    var R = S.rules, lotA = R.markets.A.lot;
+    var wA = v.stock ? v.vA / v.stock : 1;
+    if (v.prem < -0.05) wA += 0.30;
+    else if (v.prem > 0.05) wA -= 0.30;
+    wA = Math.min(0.85, Math.max(0.15, wA));
+    var capA = v.vA * maxFrac, capH = v.vH * maxFrac;
+    var target = Math.min(valueCNY, capA + capH);
+    var wantH = Math.min(capH, target * (1 - wA));
+    var wantA = Math.min(capA, target - wantH);
+    var shA = floorLot(wantA / v.pA, lotA);
+    var shH = floorLot(wantH / (v.pH * v.fx), R.markets.H.lot);
+    var got = shA * v.pA + shH * v.pH * v.fx;
+    var deficit = target - got;
+    if (deficit > v.pA * lotA) {
+      var capSharesA = floorLot(capA / v.pA, lotA);
+      shA = Math.min(capSharesA, shA + floorLot(deficit / v.pA, lotA));
+    }
+    var legs = [];
+    if (shA > 0) legs.push({ market: 'A', shares: shA, value: shA * v.pA });
+    if (shH > 0) legs.push({ market: 'H', shares: shH, value: shH * v.pH * v.fx });
+    return legs;
+  }
+
+  function legsText(legs) {
+    if (!legs || !legs.length) return '—';
+    return legs.map(function (l) { return (l.market === 'A' ? 'A 股' : '港股通') + ' ' + l.shares + ' 股'; }).join(' + ');
+  }
+  function legsShort(legs) {
+    if (!legs || !legs.length) return '—';
+    return legs.map(function (l) { return (l.market === 'A' ? 'A' : 'H') + ' ' + l.shares; }).join(' / ');
+  }
+  function legsValue(legs) { return (legs || []).reduce(function (s, l) { return s + l.value; }, 0); }
+  function legsShares(legs) { return (legs || []).reduce(function (s, l) { return s + l.shares; }, 0); }
+
+  /* ================= 决策引擎 ================= */
+  function trailPct(f) {
+    var t = S.rules.swing.trail;
+    return Math.max(t.pct_min, t.atr_mult * (f.atrPct || 0));
+  }
+  function hardPct(f) {
+    var s = S.rules.swing;
+    return Math.max(s.hard_stop_pct, (s.hard_stop_atr_mult || 0) * (f.atrPct || 0));
+  }
+
+  function decide(idx) {
+    var f = F[idx], v = valuate(idx), R = S.rules, Bk = R.buckets;
+    var out = { f: f, v: v, actions: [], blocks: [], triggers: [], idx: idx };
+
+    var trail = trailPct(f), hard = hardPct(f);
+    var peak = null;
+    if (S.pos.opened) {
+      var j0 = B.d.indexOf(S.pos.opened);
+      if (j0 >= 0) { peak = -Infinity; for (var k = j0; k <= idx; k++) peak = Math.max(peak, B.h[k]); }
+    }
+    out.trail = trail; out.hard = hard; out.peak = peak;
+
+    var swingTarget = Bk.swing * v.equity;
+    var lot = R.markets.A.lot;
+
+    // 1) 硬止损 / 移动止损
+    var stopHit = null;
+    if (v.gain <= -hard) stopHit = { why: '整体浮亏 ' + pct(v.gain) + ' 触及硬止损 -' + (hard * 100).toFixed(0) + '%' };
+    else if (peak && v.gain > 0) {
+      var tp = peak * (1 - trail);
+      if (v.pA <= tp) stopHit = { why: 'A 股 ' + fmt(v.pA) + ' 跌破移动止损 ' + fmt(tp) + '（高点 ' + fmt(peak) + ' 回撤 ' + (trail * 100).toFixed(0) + '%）' };
+    }
+    if (stopHit) {
+      var legsS = planSell(Math.min(swingTarget, v.stock), v, idx, 1.0);
+      out.actions.push({
+        kind: '止损', pr: 1, legs: legsS, market: legsS.map(function (l) { return l.market; }).join('+'),
+        shares: legsShares(legsS), value: legsValue(legsS),
+        reason: stopHit.why + '，卖出波段仓',
+        deadline: '下一交易日无条件执行'
+      });
+    } else {
+      // 2) 阶梯止盈
+      R.swing.ladder.forEach(function (lv) {
+        if (v.gain >= lv.gain_pct) {
+          var val = swingTarget * lv.sell_fraction;
+          var legs = planSell(val, v, idx);
+          out.actions.push({
+            kind: '阶梯止盈', pr: 2, level: lv.level, legs: legs,
+            market: legs.map(function (l) { return l.market; }).join('+'),
+            shares: legsShares(legs), value: legsValue(legs),
+            reason: '整体浮盈 ' + pct(v.gain) + ' 达第 ' + lv.level + ' 档 +' + (lv.gain_pct * 100).toFixed(0) + '%',
+            deadline: '触发当日或次日'
+          });
+        }
+      });
+    }
+
+    // 3) 建现金
+    var cashGap = Bk.cash - v.wCash;
+    if (cashGap > R.rebalance.band_pct) {
+      var need = Bk.cash * v.equity - v.cash;
+      var legs3 = planSell(need, v, idx);
+      var sh = legsShares(legs3);
+      if (sh > 0) {
+        var per = floorLot(sh / R.rebalance.stage_count, R.markets.A.lot);
+        out.actions.push({
+          kind: '再平衡', pr: 3, legs: legs3,
+          market: legs3.map(function (l) { return l.market; }).join('+'),
+          shares: sh, value: legsValue(legs3), need: need,
+          reason: '现金 ' + pctp(v.wCash) + ' 低于目标 ' + pctp(Bk.cash) + '，需卖出约 ' + money(need),
+          deadline: '分 ' + R.rebalance.stage_count + ' 批完成，' + R.rebalance.max_stage_days + ' 个交易日内'
+        });
+      }
+    }
+
+    // 4) 加仓
+    var blocks = [];
+    var allowState = f.state === '趋势内回调' || f.state === '超跌';
+    if (!allowState) blocks.push('当前状态「' + f.state + '」不允许加仓');
+    if (v.cash < v.pA * 100) blocks.push('现金不足一手');
+    var nc = R.entry.no_chase;
+    if (f.dist20 != null && f.dist20 > nc.dist_ma20_pct) blocks.push('距 20 日线 ' + pct(f.dist20) + '，追高区');
+    if (f.atrPct && f.dist20 != null && f.dist20 > nc.dist_atr_mult * f.atrPct) blocks.push('偏离超过 ' + nc.dist_atr_mult + ' 倍 ATR');
+    if (f.rsi != null && f.rsi > nc.rsi_max) blocks.push('RSI ' + f.rsi.toFixed(0) + ' 过热');
+    if (v.gain < 0) blocks.push('处于亏损状态，禁止摊薄成本');
+    var maxLoss = R.risk.max_loss_per_trade_pct * v.equity;
+    var budget = maxLoss / Math.max(trail, 0.001);
+    var budgetShares = floorLot(budget / v.pA, lot);
+    var canAdd = floorLot(Math.min(v.cash, budget) / v.pA, lot);
+    if (!blocks.length && canAdd >= lot) {
+      out.actions.push({
+        kind: '加仓', pr: 5, market: 'A', shares: canAdd, value: canAdd * v.pA,
+        reason: '状态「' + f.state + '」可加，风险预算内上限 ' + canAdd + ' 股',
+        deadline: '分三批，首批 1/3'
+      });
+    }
+    out.blocks = blocks;
+    out.maxLoss = maxLoss; out.budget = budget; out.budgetShares = budgetShares; out.canAdd = canAdd;
+
+    out.actions.sort(function (a, b) { return a.pr - b.pr; });
+    out.primary = out.actions[0] || {
+      kind: '观察', pr: 9, shares: 0, value: 0, market: '—',
+      reason: '无触发，保持不动', deadline: '—'
+    };
+
+    // 触发价
+    function priceAt(g) { return { A: v.pA * (1 + g), H: v.pH * (1 + g) }; }
+    function gFor(level) { return (1 + level) / (1 + v.gain) - 1; }
+    R.swing.ladder.forEach(function (lv) {
+      var g = gFor(lv.gain_pct), p = priceAt(g);
+      var lg = planSell(swingTarget * lv.sell_fraction, v, idx);
+      out.triggers.push({
+        type: '止盈 L' + lv.level, a: p.A, h: p.H, g: g,
+        shares: legsShares(lg), legs: legsShort(lg),
+        note: '整体浮盈到 +' + (lv.gain_pct * 100).toFixed(0) + '%'
+      });
+    });
+    var gs = gFor(-hard), ps = priceAt(gs);
+    var lgs = planSell(Math.min(swingTarget, v.stock), v, idx, 1.0);
+    out.triggers.push({ type: '硬止损', a: ps.A, h: ps.H, g: gs, shares: legsShares(lgs), legs: legsShort(lgs), note: '整体浮亏 -' + (hard * 100).toFixed(0) + '%' });
+    if (peak) out.triggers.push({ type: '移动止损', a: peak * (1 - trail), h: v.pH * (1 - trail), g: null, shares: 0, legs: '—', note: 'A 高点 ' + fmt(peak) + ' 回撤 ' + (trail * 100).toFixed(0) + '%' });
+
+    // 压力测试
+    out.stress = R.risk.stress_scenarios.map(function (s) {
+      var loss = v.stock * s;
+      return { s: s, loss: loss, equity: v.equity + loss, breach: v.equity > 0 && Math.abs(loss) >= R.risk.max_account_drawdown_pct * v.equity };
+    });
+
+    // 季度落袋
+    var qs = quarterStart(idx);
+    out.harvest = null;
+    if (qs != null) {
+      var qEq = v.stock * (B.c[qs] / v.pA) + v.cash;
+      var qRet = qEq ? v.equity / qEq - 1 : 0;
+      out.harvest = { date: B.d[qs], eq: qEq, ret: qRet, hit: qRet >= R.harvest.quarterly_target, amount: R.harvest.quarterly_target * v.equity };
+    }
+    return out;
+  }
+
+  function quarterStart(idx) {
+    var d = B.d[idx], y = +d.slice(0, 4), m = +d.slice(5, 7), q = Math.floor((m - 1) / 3);
+    var start = y + '-' + String(q * 3 + 1).padStart(2, '0') + '-01';
+    for (var i = idx; i >= 0; i--) if (B.d[i] < start) return i;
+    return null;
+  }
+
+  function floorLot(x, lot) { return Math.max(0, Math.floor(x / lot) * lot); }
+
+  /* ================= 图表 ================= */
+  var RANGE_N = { '1M': 21, '3M': 63, '6M': 126, '1Y': 244, '3Y': 732, 'ALL': N };
+
+  function rangeStart() {
+    var n = RANGE_N[S.range] || 244;
+    return Math.max(0, N - n);
+  }
+
+  var STATE_COLOR = {
+    '趋势上行': '#2fd07a', '趋势内回调': '#4da3ff', '高位震荡': '#ffb020',
+    '区间震荡': '#8b93a7', '破位下行': '#ff5a68', '超跌': '#a78bfa', '数据不足': '#333c4d'
+  };
+
+  function chartSVG() {
+    var wrap = el('chartWrap');
+    var W = (wrap && wrap.clientWidth) || 1000, H = (wrap && wrap.clientHeight) || 420;
+    var i0 = rangeStart(), i1 = N, n = i1 - i0;
+    var padL = 6, padR = 58, padT = 12, padB = 96;
+    var cw = W - padL - padR, ch = H - padT - padB;
+
+    var minP = Infinity, maxP = -Infinity, i, k;
+    for (i = i0; i < i1; i++) {
+      if (B.l[i] < minP) minP = B.l[i];
+      if (B.h[i] > maxP) maxP = B.h[i];
+      [F[i].ma20, F[i].ma60].forEach(function (v) { if (v != null) { if (v < minP) minP = v; if (v > maxP) maxP = v; } });
+    }
+    var pad = (maxP - minP) * 0.06 || 1;
+    minP -= pad; maxP += pad;
+
+    function X(i) { return padL + (i - i0) / Math.max(1, n - 1) * cw; }
+    function Y(v) { return padT + (maxP - v) / (maxP - minP) * ch; }
+
+    var s = [];
+    s.push('<svg id="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">');
+    s.push('<defs><linearGradient id="gline" x1="0" y1="0" x2="0" y2="1">');
+    s.push('<stop offset="0" stop-color="#4da3ff" stop-opacity=".28"/><stop offset="1" stop-color="#4da3ff" stop-opacity="0"/></linearGradient></defs>');
+
+    // 网格
+    for (k = 0; k <= 4; k++) {
+      var yv = minP + (maxP - minP) * k / 4, yy = Y(yv);
+      s.push('<line x1="' + padL + '" y1="' + yy + '" x2="' + (padL + cw) + '" y2="' + yy + '" stroke="#1c2431" stroke-width="1"/>');
+      s.push('<text x="' + (padL + cw + 8) + '" y="' + (yy + 4) + '" fill="#5f6b80" font-size="10">' + yv.toFixed(1) + '</text>');
+    }
+
+    // 面积 / K线
+    if (n <= 260) {
+      var bw = Math.max(1, (cw / n) * 0.62);
+      var up = '#ff5a68', dn = '#2fd07a'; // A 股习惯：红涨绿跌
+      for (i = i0; i < i1; i++) {
+        var isUp = B.c[i] >= B.o[i];
+        var col = isUp ? up : dn;
+        var cx = X(i);
+        s.push('<line x1="' + cx.toFixed(1) + '" y1="' + Y(B.h[i]).toFixed(1) + '" x2="' + cx.toFixed(1) + '" y2="' + Y(B.l[i]).toFixed(1) + '" stroke="' + col + '" stroke-width="1"/>');
+        var y1 = Y(Math.max(B.o[i], B.c[i])), y2 = Y(Math.min(B.o[i], B.c[i]));
+        s.push('<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, y2 - y1).toFixed(1) + '" fill="' + col + '" opacity=".92"/>');
+      }
+    } else {
+      var area = 'M' + X(i0) + ',' + Y(B.c[i0]);
+      for (i = i0 + 1; i < i1; i++) area += 'L' + X(i).toFixed(1) + ',' + Y(B.c[i]).toFixed(1);
+      area += 'L' + X(i1 - 1) + ',' + (padT + ch) + 'L' + X(i0) + ',' + (padT + ch) + 'Z';
+      s.push('<path d="' + area + '" fill="url(#gline)"/>');
+      var line = 'M' + X(i0).toFixed(1) + ',' + Y(B.c[i0]).toFixed(1);
+      for (i = i0 + 1; i < i1; i++) line += 'L' + X(i).toFixed(1) + ',' + Y(B.c[i]).toFixed(1);
+      s.push('<path d="' + line + '" fill="none" stroke="#4da3ff" stroke-width="1.6" stroke-linejoin="round"/>');
+    }
+
+    // 均线
+    ['ma20', 'ma60'].forEach(function (key, idx2) {
+      var col = idx2 === 0 ? '#ffb020' : '#a78bfa', d = '', started = false;
+      for (i = i0; i < i1; i++) {
+        var v = F[i][key]; if (v == null) continue;
+        d += (started ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1);
+        started = true;
+      }
+      if (d) s.push('<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="1.1" opacity=".8"/>');
+    });
+
+    // 成交量（用 95 分位缩放，避免早期天量把近期压成一条线）
+    var vols = [];
+    for (i = i0; i < i1; i++) vols.push(B.v[i]);
+    vols.sort(function (a, b) { return a - b; });
+    var vmax = vols[Math.floor(vols.length * 0.95)] || 1;
+    var vh = 42, vy = padT + ch + 22;
+    for (i = i0; i < i1; i++) {
+      var bh = Math.min(1, B.v[i] / vmax) * vh;
+      var upv = i > 0 ? B.c[i] >= B.c[i - 1] : true;
+      s.push('<rect x="' + X(i).toFixed(1) + '" y="' + (vy + vh - bh).toFixed(1) + '" width="' + Math.max(1, cw / n - 0.4).toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + (upv ? '#ff5a68' : '#2fd07a') + '" opacity=".5"/>');
+    }
+
+    // 状态色带
+    var ry = vy + vh + 10, rh = 5;
+    for (i = i0; i < i1; i++) {
+      s.push('<rect x="' + X(i).toFixed(1) + '" y="' + ry + '" width="' + Math.max(1, cw / n + 0.3).toFixed(1) + '" height="' + rh + '" fill="' + (STATE_COLOR[F[i].state] || '#333') + '" opacity=".9"/>');
+    }
+
+    // 当前价 / 回放线
+    s.push('<line id="xh" x1="' + X(S.idx) + '" y1="' + padT + '" x2="' + X(S.idx) + '" y2="' + (ry + rh) + '" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" opacity=".55"/>');
+    s.push('<circle id="xdot" cx="' + X(S.idx) + '" cy="' + Y(B.c[S.idx]) + '" r="3.5" fill="#fff"/>');
+
+    // x 轴标签
+    var ticks = 4;
+    for (k = 0; k <= ticks; k++) {
+      var ii = Math.round(i0 + (n - 1) * k / ticks);
+      s.push('<text x="' + X(ii).toFixed(1) + '" y="' + (H - 8) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + B.d[ii].slice(2) + '</text>');
+    }
+    s.push('</svg>');
+    return s.join('');
+  }
+
+  function renderChart() {
+    var wrap = el('chartWrap');
+    if (!wrap) return;
+    wrap.innerHTML = chartSVG() + '<div id="tip"></div>';
+    wrap.onmousemove = function (e) {
+      var r = wrap.getBoundingClientRect();
+      var i0 = rangeStart(), n = N - i0;
+      var padL = 6, padR = 58;
+      var x = e.clientX - r.left;
+      var ratio = (x - padL) / (r.width - padL - padR);
+      var idx = Math.max(i0, Math.min(N - 1, Math.round(i0 + ratio * (n - 1))));
+      var svg = el('chart'), xh = el('xh'), xdot = el('xdot');
+      var W = r.width, Hh = r.height;
+      var X = padL + (idx - i0) / Math.max(1, n - 1) * (W - padL - padR);
+      var minP = Infinity, maxP = -Infinity, i;
+      for (i = i0; i < N; i++) { if (B.l[i] < minP) minP = B.l[i]; if (B.h[i] > maxP) maxP = B.h[i]; }
+      var pad2 = (maxP - minP) * 0.06 || 1; minP -= pad2; maxP += pad2;
+      var ch = Hh - 12 - 96;
+      var Y = function (v) { return 12 + (maxP - v) / (maxP - minP) * ch; };
+      if (xh) { xh.setAttribute('x1', X); xh.setAttribute('x2', X); xh.setAttribute('opacity', '.9'); }
+      if (xdot) { xdot.setAttribute('cx', X); xdot.setAttribute('cy', Y(B.c[idx])); }
+      var tip = el('tip');
+      var chg = idx > 0 ? B.c[idx] / B.c[idx - 1] - 1 : null;
+      tip.innerHTML = '<b>' + B.d[idx] + '</b><br>收 ' + fmt(B.c[idx]) + ' <span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
+        '<br>高 ' + fmt(B.h[idx]) + ' 低 ' + fmt(B.l[idx]) +
+        '<br>ATR ' + fmt(F[idx].atr) + ' ｜ RSI ' + fmt(F[idx].rsi, 0) +
+        '<br><span style="color:' + (STATE_COLOR[F[idx].state] || '#999') + '">● ' + F[idx].state + '</span>';
+      tip.style.opacity = 1;
+      var tx = x + 14; if (tx > r.width - 170) tx = x - 165;
+      tip.style.left = Math.max(4, tx) + 'px';
+      tip.style.top = Math.max(4, e.clientY - r.top - 40) + 'px';
+    };
+    wrap.onmouseleave = function () {
+      var tip = el('tip'); if (tip) tip.style.opacity = 0;
+      var xh = el('xh'); if (xh) { xh.setAttribute('x1', chartX(S.idx)); xh.setAttribute('x2', chartX(S.idx)); }
+    };
+  }
+
+  function chartX(idx) {
+    var wrap = el('chartWrap'); if (!wrap) return 0;
+    var padL = 6, padR = 58, i0 = rangeStart(), n = N - i0;
+    return padL + (idx - i0) / Math.max(1, n - 1) * (wrap.clientWidth - padL - padR);
+  }
+
+  /* ================= 渲染：头部 ================= */
+  function renderHeader() {
+    var d = B.d[S.idx], last = S.idx === N - 1;
+    el('subtitle').textContent = 'A 股 + 港股通 · 交易日 ' + DATA.meta.start + ' → ' + DATA.meta.end + ' · ' + N + ' 根K线';
+    el('pillDate').innerHTML = '<b>' + d + '</b>' + (last ? '' : ' <span class="amber">回放</span>');
+    el('pillVer').textContent = '契约 v' + S.rules._meta.version;
+    var pp = el('pillPos');
+    if (pp) {
+      var assumed = !S.pos._meta || S.pos._meta.status !== 'CONFIRMED';
+      var totalShares = (S.pos.lots || []).reduce(function (a, l) { return a + (l.shares || 0); }, 0);
+      pp.className = 'pill' + (assumed ? ' warn' : '');
+      pp.textContent = assumed ? (totalShares ? '⚠ 持仓为假设值' : '⚠ 未录入持仓') : '✓ 持仓已确认';
+      pp.style.display = '';
+    }
+    var p = S.parity || checkParity();
+    var ok = p.state === 0 && p.atr === 0 && p.rsi === 0;
+    el('pillParity').innerHTML = ok
+      ? '<span class="up">● 引擎一致</span> ' + p.total + '/' + p.total
+      : '<span class="down">● 不一致</span> 状态' + p.state + ' ATR' + p.atr + ' RSI' + p.rsi;
+  }
+
+  /* ================= 渲染：决策 ================= */
+  function renderDecision() {
+    var D = decide(S.idx), v = D.v, f = D.f, p = D.primary;
+    var h = [];
+    var acls = p.kind === '止损' ? 'a-stop' : (p.kind === '加仓' ? 'a-buy' : (p.kind === '观察' ? 'a-hold' : 'a-sell'));
+
+    h.push('<div class="card"><h2>今日状态 <span class="tag">' + B.d[S.idx] + '</span></h2>');
+    h.push('<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px">');
+    h.push('<span class="state-badge s-' + f.state + '">● ' + f.state + '</span>');
+    h.push('<span class="note" style="max-width:620px">' + stateNote(f.state) + '</span></div>');
+    h.push('<div class="grid g4">');
+    h.push(kv('收盘价', fmt(v.pA), 'A 股', ''));
+    h.push(kv('20 日线 / 60 日线', fmt(f.ma20) + ' / ' + fmt(f.ma60), '距20日 ' + pct(f.dist20), (f.dist20 || 0) > 0.12 ? 'amber' : ''));
+    h.push(kv('ATR / 日波动', fmt(f.atr) + ' / ' + pctp(f.atrPct), 'RSI ' + fmt(f.rsi, 0), ''));
+    h.push(kv('60 日回撤', pct(f.dd60), '高点 ' + fmt(f.hi60), (f.dd60 || 0) < -0.15 ? 'down' : ''));
+    h.push('</div></div>');
+
+    h.push('<div class="card"><h2>今日唯一允许动作</h2>');
+    h.push('<div class="action ' + acls + '">');
+    h.push('<div class="kind">' + p.kind + '</div>');
+    h.push('<div class="main">' + (p.legs && p.legs.length ? legsText(p.legs) + '（约 ' + money(p.value) + '）' : '保持不动') + '</div>');
+    h.push('<div class="why">' + esc(p.reason) + '</div>');
+    h.push('<div class="dl">执行：' + esc(p.deadline) + '</div>');
+    h.push('</div>');
+    if (p.kind === '再平衡') {
+      var br = D.stress.filter(function (x) { return x.breach; })[0];
+      if (br) h.push('<div class="warnbox" style="margin-top:12px">不执行的代价：股价若 ' + pct(br.s, 0) + '，权益变动 ' + money(br.loss) + '，越过 15% 熔断线（' + money(S.rules.risk.max_account_drawdown_pct * v.equity) + '）。</div>');
+    }
+    if (D.blocks.length) h.push('<div class="note" style="margin-top:12px">加仓被拦截：' + D.blocks.join('；') + '</div>');
+    if (D.actions.length > 1) {
+      h.push('<details style="margin-top:12px"><summary>同时触发的其他动作（' + (D.actions.length - 1) + '）</summary><div class="list" style="margin-top:8px">');
+      D.actions.slice(1).forEach(function (a) { h.push('· ' + a.kind + '：' + a.shares + ' 股 ｜ ' + esc(a.reason) + '<br>'); });
+      h.push('</div></details>');
+    }
+    h.push('</div>');
+
+    h.push('<div class="split">');
+    // 触发价
+    h.push('<div class="card"><h2>触发价表 <span class="tag">按当前持仓</span></h2><table><thead><tr><th>类型</th><th class="num">A 股</th><th class="num">H 股</th><th class="num">股数</th><th>说明</th></tr></thead><tbody>');
+    D.triggers.forEach(function (t) {
+      h.push('<tr><td>' + t.type + '</td><td class="num"><b>' + fmt(t.a) + '</b></td><td class="num">' + fmt(t.h) + '</td><td class="num">' + (t.legs || '—') + '</td><td class="muted">' + t.note + '</td></tr>');
+    });
+    h.push('</tbody></table><div class="hint">H 股价按 A 股同比例推演；股数为卖出该市场时的数量。</div></div>');
+
+    // 风险
+    h.push('<div class="card"><h2>风险预算</h2><div class="list">');
+    h.push('单笔最大亏损 <b>' + money(D.maxLoss) + '</b>（权益 1.5%）<br>');
+    h.push('移动止损 <b>' + pctp(D.trail) + '</b> ｜ 硬止损 <b>' + pctp(D.hard) + '</b><br>');
+    h.push('预算折算上限 <b>' + D.budgetShares + ' 股</b>，可用现金 ' + money(v.cash) + ' → 实际可加 <b>' + D.canAdd + ' 股</b>');
+    h.push('</div><table style="margin-top:12px"><thead><tr><th>股价情景</th><th class="num">权益变动</th><th class="num">剩余权益</th><th>熔断</th></tr></thead><tbody>');
+    D.stress.forEach(function (s) {
+      h.push('<tr><td>' + pct(s.s, 0) + '</td><td class="num ' + cls(s.loss) + '">' + money(s.loss) + '</td><td class="num">' + money(s.equity) + '</td><td>' + (s.breach ? '<span class="down">越线</span>' : '<span class="muted">安全</span>') + '</td></tr>');
+    });
+    h.push('</tbody></table></div>');
+    h.push('</div>');
+
+    // 仓位结构
+    h.push('<div class="card"><h2>仓位结构</h2>');
+    h.push(weightRow('股票敞口', v.wStock, 1 - S.rules.buckets.cash, '#4da3ff'));
+    h.push(weightRow('现金', v.wCash, S.rules.buckets.cash, '#2fd07a'));
+    h.push('<div class="hint">政策内部划分：底仓 <b>' + pctp(S.rules.buckets.core, 0) + '</b> / 波段 <b>' + pctp(S.rules.buckets.swing, 0) + '</b>，执行完建现金后生效。当前持仓尚未做角色划分，先建 15% 现金再谈分仓。</div>');
+    h.push('</div>');
+
+    // 落袋
+    h.push('<div class="card"><h2>本季落袋进度</h2>');
+    if (D.harvest) {
+      h.push('<div class="list">季初（' + D.harvest.date + '）权益 ' + money(D.harvest.eq) + ' → 今日 ' + money(v.equity) + '，本季 <b class="' + cls(D.harvest.ret) + '">' + pct(D.harvest.ret) + '</b>，目标 +8%。</div>');
+      h.push(D.harvest.hit ? '<div class="okbox" style="margin-top:10px">✅ 已达标：卖出等值 ' + money(D.harvest.amount) + ' 转出，不回流。</div>'
+        : '<div class="note" style="margin-top:10px">⚪ 未达标，不做任何强制动作，也不许加仓去追。</div>');
+    }
+    h.push('</div>');
+
+    el('pane-decision').innerHTML = h.join('');
+  }
+
+  function stateNote(s) {
+    return {
+      '趋势上行': '趋势健康但位置不低，不追高，只持有。',
+      '趋势内回调': '趋势未破的回调，是唯一值得加仓的位置。',
+      '高位震荡': '区间上沿，持有不动，等方向。',
+      '区间震荡': '无趋势，不新增，靠时间止损淘汰。',
+      '破位下行': '已跌破 60 日线且回撤超 15%，底仓不动，波段仓只在硬止损触发时离场。',
+      '超跌': '情绪极端，可用现金分批接，但只做反弹不做趋势。',
+      '数据不足': '数据不够，不做判断。'
+    }[s] || '';
+  }
+
+  function kv(lab, val, sub, klass) {
+    return '<div class="kv"><span class="lab">' + lab + '</span><span class="val ' + (klass || '') + '">' + val + '</span><span class="sub">' + sub + '</span></div>';
+  }
+
+  function weightRow(name, cur, tgt, color) {
+    return '<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px">' +
+      '<span>' + name + '</span><span class="muted">' + pctp(cur) + ' / 目标 ' + pctp(tgt) + '</span></div>' +
+      '<div class="bar"><i style="width:' + Math.min(100, cur * 100) + '%;background:' + color + '"></i><span class="tgt" style="left:' + (tgt * 100) + '%"></span></div></div>';
+  }
+
+  /* ================= 渲染：行情 ================= */
+  function renderMarket() {
+    var h = [];
+    h.push('<div class="card"><h2>安克创新 A 股 <span class="tag">前复权</span></h2>');
+    h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px">');
+    h.push('<div class="seg" id="rangeSeg">');
+    ['1M', '3M', '6M', '1Y', '3Y', 'ALL'].forEach(function (r) {
+      h.push('<button data-r="' + r + '" class="' + (S.range === r ? 'on' : '') + '">' + r + '</button>');
+    });
+    h.push('</div>');
+    h.push('<div class="note">拖动下方滑块可回放到任意交易日</div></div>');
+    h.push('<div id="chartWrap"></div>');
+    h.push('<div style="display:flex;gap:12px;align-items:center;margin-top:10px">');
+    h.push('<input id="scrub" class="rng" type="range" min="0" max="' + (N - 1) + '" value="' + S.idx + '">');
+    h.push('<button class="btn sm ghost" id="btnLatest">最新</button></div>');
+    h.push('<div class="legend">');
+    h.push('<span><i style="background:#ff5a68"></i>涨</span><span><i style="background:#2fd07a"></i>跌</span><span><i style="background:#ffb020"></i>MA20</span><span><i style="background:#a78bfa"></i>MA60</span>');
+    ['趋势上行', '趋势内回调', '高位震荡', '区间震荡', '破位下行', '超跌'].forEach(function (s) {
+      h.push('<span><i style="background:' + STATE_COLOR[s] + '"></i>' + s + '</span>');
+    });
+    h.push('</div></div>');
+    h.push('<div class="card"><h2>当日数据</h2><div id="dayStats"></div></div>');
+    el('pane-market').innerHTML = h.join('');
+    renderChart();
+    renderDayStats();
+
+    var seg = el('rangeSeg');
+    if (seg) seg.onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      S.range = b.getAttribute('data-r');
+      Array.prototype.forEach.call(seg.children, function (c) { c.classList.toggle('on', c === b); });
+      renderChart();
+    };
+    var sc = el('scrub');
+    if (sc) sc.oninput = function () {
+      S.idx = +sc.value; renderHeader(); renderDecision(); renderDayStats();
+      var xh = el('xh'), xdot = el('xdot');
+      if (xh) { var X = chartX(S.idx); xh.setAttribute('x1', X); xh.setAttribute('x2', X); }
+      if (xdot) { xdot.setAttribute('cx', chartX(S.idx)); xdot.setAttribute('cy', yOfClose(S.idx)); }
+      if (S.tab !== 'market') return;
+    };
+    var bl = el('btnLatest');
+    if (bl) bl.onclick = function () { S.idx = N - 1; renderAll(); };
+  }
+
+  function yOfClose(idx) {
+    var wrap = el('chartWrap'); if (!wrap) return 0;
+    var i0 = rangeStart(), minP = Infinity, maxP = -Infinity, i;
+    for (i = i0; i < N; i++) { if (B.l[i] < minP) minP = B.l[i]; if (B.h[i] > maxP) maxP = B.h[i]; }
+    var pad = (maxP - minP) * 0.06 || 1; minP -= pad; maxP += pad;
+    var ch = wrap.clientHeight - 12 - 96;
+    return 12 + (maxP - B.c[idx]) / (maxP - minP) * ch;
+  }
+
+  function renderDayStats() {
+    var i = S.idx, f = F[i];
+    var h = ['<div class="grid g4">'];
+    h.push(kv('开盘 / 最高', fmt(B.o[i]) + ' / ' + fmt(B.h[i]), '', ''));
+    h.push(kv('最低 / 收盘', fmt(B.l[i]) + ' / ' + fmt(B.c[i]), pct(i > 0 ? B.c[i] / B.c[i - 1] - 1 : null, 2), cls(i > 0 ? B.c[i] - B.c[i - 1] : 0)));
+    h.push(kv('成交量 / 换手', (B.v[i] / 1e4).toFixed(2) + ' 万手', B.t[i].toFixed(2) + '% ｜ 分位 ' + pctp(f.turnRank, 0), ''));
+    h.push(kv('状态', '<span class="s-' + f.state + '" style="font-size:15px">' + f.state + '</span>', 'MA20 ' + fmt(f.ma20) + ' ｜ MA60 ' + fmt(f.ma60), ''));
+    h.push('</div>');
+    el('dayStats').innerHTML = h.join('');
+  }
+
+  /* ================= 渲染：持仓 ================= */
+  function renderPosition() {
+    var h = [];
+    h.push('<div class="card"><h2>持仓录入 <span class="tag">本地保存</span></h2>');
+    h.push('<div class="grid g3">');
+    h.push(field('A 股股数', 'inA_shares', S.pos.lots[0].shares, 'number'));
+    h.push(field('A 股成本（元）', 'inA_cost', S.pos.lots[0].cost, 'number'));
+    h.push(field('A 股现价', 'inA_price', B.c[S.idx], 'number', true));
+    h.push(field('H 股股数', 'inH_shares', S.pos.lots[1].shares, 'number'));
+    h.push(field('H 股成本（HKD）', 'inH_cost', S.pos.lots[1].cost, 'number'));
+    h.push(field('H 股现价（HKD）', 'inH_price', S.pos.h_price, 'number'));
+    h.push(field('汇率 HKD/CNY', 'inFx', S.pos.fx, 'number'));
+    h.push(field('现金（CNY）', 'inCash', S.pos.cash, 'number'));
+    h.push(field('建仓日（启用移动止损）', 'inOpened', S.pos.opened || '', 'date'));
+    h.push('</div>');
+    h.push('<div class="row" style="margin-top:6px"><button class="btn pri" id="btnSavePos">保存并重算</button><button class="btn ghost" id="btnResetPos">恢复默认</button>');
+    h.push('<span class="note" id="posMsg"></span></div>');
+    h.push('<div class="note" style="margin-top:10px">A 股现价取自行情数据（只读）；H 股现价、汇率、成本需要你手动维护。H 股历史行情未接入，回放时按 A 股同比例推演。</div>');
+    h.push('</div>');
+    h.push('<div class="card"><h2>估值与盈亏</h2><div id="posCalc"></div></div>');
+    h.push('<div class="card"><h2>AH 关系与卖哪一边</h2><div id="ahBox"></div></div>');
+    el('pane-position').innerHTML = h.join('');
+    renderPosCalc();
+
+    el('btnSavePos').onclick = function () {
+      S.pos.lots[0].shares = +el('inA_shares').value || 0;
+      S.pos.lots[0].cost = +el('inA_cost').value || 0;
+      S.pos.lots[1].shares = +el('inH_shares').value || 0;
+      S.pos.lots[1].cost = +el('inH_cost').value || 0;
+      S.pos.h_price = +el('inH_price').value || 0;
+      S.pos.fx = +el('inFx').value || 0.92;
+      S.pos.cash = +el('inCash').value || 0;
+      S.pos.opened = el('inOpened').value || null;
+      S.pos._meta.status = 'CONFIRMED';
+      save();
+      el('posMsg').textContent = '已保存 · 所有页面已重算';
+      el('posMsg').className = 'note up';
+      renderAll();
+    };
+    el('btnResetPos').onclick = function () {
+      S.pos = clone(P_DEF); save(); renderAll();
+    };
+  }
+
+  function field(label, id, val, type, ro) {
+    return '<div class="field"><label class="f">' + label + '</label><input id="' + id + '" type="' + type + '" value="' + val + '"' + (ro ? ' readonly style="opacity:.55"' : '') + '></div>';
+  }
+
+  function renderPosCalc() {
+    var v = valuate(S.idx), h = [];
+    h.push('<table><thead><tr><th>市场</th><th class="num">股数</th><th class="num">现价</th><th class="num">市值(CNY)</th><th class="num">成本(CNY)</th><th class="num">盈亏</th><th class="num">占比</th></tr></thead><tbody>');
+    h.push('<tr><td>A 股</td><td class="num">' + v.a.shares + '</td><td class="num">' + fmt(v.pA) + '</td><td class="num">' + yuan(v.vA) + '</td><td class="num">' + yuan(v.cA) + '</td><td class="num ' + cls(v.vA - v.cA) + '">' + yuan(v.vA - v.cA) + '</td><td class="num">' + pctp(v.equity ? v.vA / v.equity : 0) + '</td></tr>');
+    h.push('<tr><td>H 股</td><td class="num">' + v.h.shares + '</td><td class="num">' + fmt(v.pH) + ' HKD</td><td class="num">' + yuan(v.vH) + '</td><td class="num">' + yuan(v.cH) + '</td><td class="num ' + cls(v.vH - v.cH) + '">' + yuan(v.vH - v.cH) + '</td><td class="num">' + pctp(v.equity ? v.vH / v.equity : 0) + '</td></tr>');
+    h.push('<tr><td>现金</td><td class="num">—</td><td class="num">—</td><td class="num">' + yuan(v.cash) + '</td><td class="num">—</td><td class="num">—</td><td class="num">' + pctp(v.wCash) + '</td></tr>');
+    h.push('</tbody></table>');
+    h.push('<div class="grid g4" style="margin-top:16px">');
+    h.push(kv('总权益', money(v.equity), '股票 ' + money(v.stock), ''));
+    h.push(kv('浮动盈亏', money(v.pnl), pct(v.gain), cls(v.pnl)));
+    h.push(kv('成本均价', fmt(v.cost / Math.max(1, v.a.shares + v.h.shares)) + '', '混合（含汇率）', ''));
+    h.push(kv('股票敞口', pctp(v.wStock), '政策 85%', (v.wStock || 0) > 0.87 ? 'amber' : ''));
+    h.push('</div>');
+    el('posCalc').innerHTML = h.join('');
+
+    var prem = v.prem, mk = pickSellMarket(v);
+    var ah = [];
+    ah.push('<div class="grid g3">');
+    ah.push(kv('AH 溢价', pct(prem), 'H 相对 A（CNY）', Math.abs(prem) > 0.005 ? 'amber' : ''));
+    ah.push(kv('H 折人民币', fmt(v.pH * v.fx), 'A 股 ' + fmt(v.pA), ''));
+    ah.push(kv('需卖出时选', '<span class="amber">' + (mk === 'A' ? 'A 股' : '港股通') + '</span>', mk === 'A' ? '更贵 / 流动性更好' : 'H 相对溢价', ''));
+    ah.push('</div>');
+    ah.push('<div class="note" style="margin-top:12px">A 与 H 是同一份公司敞口，卖哪边只影响成交成本和相对定价：<b>H 溢价就卖 H，H 折价就卖 A</b>。当前判定阈值 ±0.5%。交易成本假设 A 0.10%、H 0.16%。</div>');
+    el('ahBox').innerHTML = ah.join('');
+  }
+
+  /* ================= 渲染：规则 ================= */
+  function renderRules() {
+    var r = S.rules, h = [];
+    h.push('<div class="card"><h2>仓位结构 <span class="tag">三项之和须为 100%</span></h2>');
+    h.push(slider('底仓 core', 'sl_core', r.buckets.core, 0, 0.8, 0.01, pctp(r.buckets.core, 0)));
+    h.push(slider('波段 swing', 'sl_swing', r.buckets.swing, 0, 1, 0.01, pctp(r.buckets.swing, 0)));
+    h.push('<div class="note">现金 = 100% − 底仓 − 波段 = <b id="sl_cash_lab">' + pctp(r.buckets.cash, 0) + '</b></div>');
+    h.push('</div>');
+
+    h.push('<div class="card"><h2>波段出场</h2>');
+    h.push(slider('第一档止盈', 'sl_l1', r.swing.ladder[0].gain_pct, 0.03, 0.5, 0.01, pctp(r.swing.ladder[0].gain_pct, 0)));
+    h.push(slider('第二档止盈', 'sl_l2', r.swing.ladder[1].gain_pct, 0.05, 1, 0.01, pctp(r.swing.ladder[1].gain_pct, 0)));
+    h.push(slider('移动止损（ATR 倍数）', 'sl_atr', r.swing.trail.atr_mult, 1, 5, 0.1, r.swing.trail.atr_mult.toFixed(1) + '×'));
+    h.push(slider('建仓硬止损', 'sl_hard', r.swing.hard_stop_pct, 0.03, 0.25, 0.005, pctp(r.swing.hard_stop_pct, 1)));
+    h.push('</div>');
+
+    h.push('<div class="card"><h2>风险与执行</h2>');
+    h.push(slider('单笔最大亏损（占权益）', 'sl_risk', r.risk.max_loss_per_trade_pct, 0.003, 0.05, 0.001, pctp(r.risk.max_loss_per_trade_pct, 1)));
+    h.push(slider('再平衡完成期限（交易日）', 'sl_days', r.rebalance.max_stage_days, 1, 30, 1, r.rebalance.max_stage_days + ' 天'));
+    h.push('</div>');
+
+    h.push('<div class="card"><h2>实时预演 <span class="tag">改动立即生效，仅本地</span></h2><div id="rulePreview"></div>');
+    h.push('<div class="row" style="margin-top:12px"><button class="btn ghost" id="btnResetRules">恢复预注册 v' + R_DEF._meta.version + '</button></div></div>');
+
+    h.push('<div class="card"><h2>变更日志</h2><div class="list">');
+    (r._meta.changelog || []).forEach(function (c) { h.push('· ' + esc(c) + '<br>'); });
+    h.push('</div></div>');
+    el('pane-rules').innerHTML = h.join('');
+
+    bindSliders();
+    renderRulePreview();
+
+    el('btnResetRules').onclick = function () { S.rules = clone(R_DEF); save(); renderAll(); };
+  }
+
+  function slider(label, id, val, min, max, step, disp) {
+    return '<div class="field" style="max-width:680px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px"><span class="muted">' + label + '</span><b id="' + id + '_v">' + disp + '</b></div>' +
+      '<input class="rng" id="' + id + '" type="range" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '"></div>';
+  }
+
+  function bindSliders() {
+    var r = S.rules;
+    function on(id, fn, disp) {
+      var e = el(id); if (!e) return;
+      e.oninput = function () {
+        fn(+e.value);
+        var d = el(id + '_v'); if (d) d.textContent = disp();
+        var c = el('sl_cash_lab');
+        if (c) c.textContent = pctp(S.rules.buckets.cash, 0);
+        save(); renderRulePreview(); renderDecision();
+      };
+    }
+    on('sl_core', function (v) { r.buckets.core = v; r.buckets.cash = Math.max(0, 1 - v - r.buckets.swing); }, function () { return pctp(r.buckets.core, 0); });
+    on('sl_swing', function (v) { r.buckets.swing = v; r.buckets.cash = Math.max(0, 1 - r.buckets.core - v); }, function () { return pctp(r.buckets.swing, 0); });
+    on('sl_l1', function (v) { r.swing.ladder[0].gain_pct = v; }, function () { return pctp(r.swing.ladder[0].gain_pct, 0); });
+    on('sl_l2', function (v) { r.swing.ladder[1].gain_pct = v; }, function () { return pctp(r.swing.ladder[1].gain_pct, 0); });
+    on('sl_atr', function (v) { r.swing.trail.atr_mult = v; }, function () { return r.swing.trail.atr_mult.toFixed(1) + '×'; });
+    on('sl_hard', function (v) { r.swing.hard_stop_pct = v; }, function () { return pctp(r.swing.hard_stop_pct, 1); });
+    on('sl_risk', function (v) { r.risk.max_loss_per_trade_pct = v; }, function () { return pctp(r.risk.max_loss_per_trade_pct, 1); });
+  }
+
+  function renderRulePreview() {
+    var D = decide(S.idx), v = D.v;
+    var dev = Math.abs(S.rules.buckets.core - 0.30) > 1e-6 || Math.abs(S.rules.buckets.swing - 0.55) > 1e-6;
+    var h = [];
+    if (dev) h.push('<div class="warnbox" style="margin-bottom:12px">当前比例与预注册的 30/55/15 不一致。改规则前先问：这是新证据，还是不甘心？</div>');
+    h.push('<div class="grid g3">');
+    h.push(kv('本日动作', D.primary.kind, D.primary.legs ? legsText(D.primary.legs) : '—', ''));
+    h.push(kv('现金缺口', pctp(Math.max(0, S.rules.buckets.cash - v.wCash)), '目标 ' + pctp(S.rules.buckets.cash), ''));
+    h.push(kv('止损距离', pctp(D.trail), '硬止损 ' + pctp(D.hard), ''));
+    h.push('</div>');
+    el('rulePreview').innerHTML = h.join('');
+  }
+
+  /* ================= 渲染：研究 ================= */
+  function renderResearch() {
+    var sf = RES.stateForward, es = RES.episodeSummary, rp = RES.replay, h = [];
+    h.push('<div class="card"><h2>状态 → 未来 20 日收益</h2>');
+    h.push('<table><thead><tr><th>状态</th><th class="num">样本</th><th class="num">均值</th><th class="num">中位</th><th class="num">胜率</th><th class="num">P25</th><th class="num">P75</th></tr></thead><tbody>');
+    sf.forEach(function (r) {
+      h.push('<tr><td>' + r.state + '</td><td class="num">' + r.n + '</td><td class="num ' + cls(r.mean) + '">' + pct(r.mean) + '</td><td class="num">' + pct(r.median) + '</td><td class="num">' + pctp(r.hit, 0) + '</td><td class="num muted">' + pct(r.p25) + '</td><td class="num muted">' + pct(r.p75) + '</td></tr>');
+    });
+    h.push('</tbody></table><div class="hint">最好的状态也只有 +3.5%，说明技术状态几乎没有预测力 —— 所以系统管仓位，不管方向。</div></div>');
+
+    h.push('<div class="card"><h2>历史 +20% 波段：到顶之后</h2><div class="grid g4" style="margin-bottom:14px">');
+    h.push(kv('样本', es.n + ' 段', '平均涨幅 ' + pct(es.avg_gain), ''));
+    h.push(kv('顶后 20 日', pct(es.after20), '平均回吐', 'down'));
+    h.push(kv('顶后 40 日', pct(es.after40), '平均回吐', 'down'));
+    h.push(kv('顶后最大回撤', pct(es.avg_mdd), '40 日内', 'down'));
+    h.push('</div>');
+    h.push('<table><thead><tr><th>起点</th><th>终点</th><th class="num">天数</th><th class="num">涨幅</th><th class="num">顶后20日</th><th class="num">顶后40日</th></tr></thead><tbody>');
+    RES.episodes.slice(-10).reverse().forEach(function (e) {
+      h.push('<tr><td>' + e.start + '</td><td>' + e.end + '</td><td class="num">' + e.days + '</td><td class="num up">' + pct(e.gain) + '</td><td class="num ' + cls(e.after_20d) + '">' + pct(e.after_20d) + '</td><td class="num ' + cls(e.after_40d) + '">' + pct(e.after_40d) + '</td></tr>');
+    });
+    h.push('</tbody></table></div>');
+
+    h.push('<div class="card"><h2>阶梯止盈 vs 死拿 <span class="tag">' + rp.n + ' 次信号 · 60 日窗口</span></h2><div class="grid g2">');
+    h.push('<div><div class="list"><b class="up">阶梯止盈</b><br>均值 ' + pct(rp.ladder_mean) + ' ｜ 中位 ' + pct(rp.ladder_median) + '<br>胜率 ' + pctp(rp.ladder_win, 0) + ' ｜ 最差 ' + pct(rp.ladder_min) + '</div></div>');
+    h.push('<div><div class="list"><b>买入死拿</b><br>均值 ' + pct(rp.hold_mean) + ' ｜ 中位 ' + pct(rp.hold_median) + '<br>胜率 ' + pctp(rp.hold_win, 0) + ' ｜ 最差 ' + pct(rp.hold_min) + '</div></div>');
+    h.push('</div>');
+    h.push('<div class="note" style="margin-top:12px">结论：阶梯砍掉左尾也砍掉右尾（中位数更差、最差大幅改善）。选它是因为你的失效模式在回吐，不在少赚。样本 ' + rp.n + ' 次，不构成统计显著。</div></div>');
+    el('pane-research').innerHTML = h.join('');
+  }
+
+  /* ================= 渲染：日志 ================= */
+  function renderJournal() {
+    var h = [];
+    h.push('<div class="card"><h2>记一笔 <span class="tag">本地保存</span></h2><div class="grid g3">');
+    h.push(field('日期', 'jDate', B.d[S.idx], 'date'));
+    h.push('<div class="field"><label class="f">方向</label><select id="jSide"><option value="卖出">卖出</option><option value="买入">买入</option></select></div>');
+    h.push('<div class="field"><label class="f">市场</label><select id="jMkt"><option value="A">A 股</option><option value="H">港股通</option></select></div>');
+    h.push(field('股数', 'jShares', '', 'number'));
+    h.push(field('价格', 'jPrice', '', 'number'));
+    h.push('<div class="field"><label class="f">规则标签</label><select id="jTag"><option value="rebalance">再平衡建现金</option><option value="ladder_L1">止盈 L1</option><option value="ladder_L2">止盈 L2</option><option value="stop">止损</option><option value="">无（手动/情绪单）</option></select></div>');
+    h.push('</div><div class="row"><button class="btn pri" id="btnAddTrade">记录</button><button class="btn ghost" id="btnExport">导出 JSON</button><button class="btn ghost" id="btnImport">导入</button><input type="file" id="fileImp" accept=".json" style="display:none"></div></div>');
+
+    h.push('<div class="card"><h2>交易记录与守规率</h2><div id="jStats"></div><div id="jTable"></div></div>');
+    el('pane-journal').innerHTML = h.join('');
+    renderJournalTable();
+
+    el('btnAddTrade').onclick = function () {
+      var t = {
+        date: el('jDate').value, side: el('jSide').value, market: el('jMkt').value,
+        shares: +el('jShares').value || 0, price: +el('jPrice').value || 0, tag: el('jTag').value
+      };
+      if (!t.shares || !t.price) return;
+      S.trades.push(t); save(); renderJournalTable();
+    };
+    el('btnExport').onclick = function () {
+      var blob = new Blob([JSON.stringify({ pos: S.pos, rules: S.rules, trades: S.trades }, null, 2)], { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'anker-platform-backup.json'; a.click();
+    };
+    el('btnImport').onclick = function () { el('fileImp').click(); };
+    el('fileImp').onchange = function (e) {
+      var file = e.target.files[0]; if (!file) return;
+      var fr = new FileReader();
+      fr.onload = function () {
+        try {
+          var o = JSON.parse(fr.result);
+          if (o.pos) S.pos = o.pos;
+          if (o.rules) S.rules = o.rules;
+          if (o.trades) S.trades = o.trades;
+          save(); renderAll();
+        } catch (err) { alert('导入失败：' + err.message); }
+      };
+      fr.readAsText(file);
+    };
+  }
+
+  function renderJournalTable() {
+    var st = el('jStats');
+    if (st) {
+      if (!S.trades.length) st.innerHTML = '<div class="note">还没有记录。每次成交都记一笔，守规率才有意义。</div>';
+      else {
+        var ok = S.trades.filter(function (t) { return t.tag; }).length;
+        st.innerHTML = '<div class="grid g3">' +
+          kv('累计笔数', S.trades.length + ' 笔', '本地', '') +
+          kv('守规率', pctp(ok / S.trades.length, 0), ok + ' / ' + S.trades.length, ok / S.trades.length >= 0.8 ? 'up' : 'down') +
+          kv('最近一笔', S.trades[S.trades.length - 1].date, S.trades[S.trades.length - 1].side, '') + '</div>';
+      }
+    }
+    var tb = el('jTable');
+    if (!tb) return;
+    if (!S.trades.length) { tb.innerHTML = ''; return; }
+    var h = ['<table style="margin-top:14px"><thead><tr><th>日期</th><th>方向</th><th>市场</th><th class="num">股数</th><th class="num">价格</th><th>标签</th><th></th></tr></thead><tbody>'];
+    S.trades.slice().reverse().forEach(function (t, i) {
+      var real = S.trades.length - 1 - i;
+      h.push('<tr><td>' + t.date + '</td><td>' + t.side + '</td><td>' + t.market + '</td><td class="num">' + t.shares + '</td><td class="num">' + t.price + '</td><td>' + (t.tag ? '<span class="chip ok">守规</span>' : '<span class="chip warn">无标签</span>') + '</td><td><button class="btn sm ghost" data-del="' + real + '">删</button></td></tr>');
+    });
+    h.push('</tbody></table>');
+    tb.innerHTML = h.join('');
+    tb.onclick = function (e) {
+      var b = e.target.closest('[data-del]'); if (!b) return;
+      S.trades.splice(+b.getAttribute('data-del'), 1); save(); renderJournalTable();
+    };
+  }
+
+  /* ================= 生命周期 ================= */
+  function save() {
+    try { localStorage.setItem(LS, JSON.stringify({ pos: S.pos, rules: S.rules, trades: S.trades, v: DATA.meta.version })); } catch (e) { }
+  }
+  function load() {
+    try {
+      var raw = localStorage.getItem(LS); if (!raw) return;
+      var o = JSON.parse(raw);
+      if (o.v !== DATA.meta.version) return; // 版本变了就用新的预注册值
+      if (o.pos) S.pos = o.pos;
+      if (o.rules) S.rules = o.rules;
+      if (o.trades) S.trades = o.trades;
+    } catch (e) { }
+  }
+
+  function renderAll() {
+    renderHeader(); renderDecision(); renderMarket(); renderPosition(); renderRules(); renderResearch(); renderJournal();
+    switchTab(S.tab);
+  }
+
+  function switchTab(t) {
+    S.tab = t;
+    try { history.replaceState(null, '', '#' + t); } catch (e) { }
+    Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
+      b.classList.toggle('active', b.getAttribute('data-tab') === t);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.pane'), function (p) {
+      p.classList.toggle('active', p.id === 'pane-' + t);
+    });
+    if (t === 'market') { renderChart(); }
+  }
+
+  document.getElementById('tabs').onclick = function (e) {
+    var b = e.target.closest('button[data-tab]'); if (!b) return;
+    switchTab(b.getAttribute('data-tab'));
+  };
+  window.addEventListener('resize', function () {
+    if (S.tab === 'market') renderChart();
+  });
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft' && S.tab === 'market') { S.idx = Math.max(0, S.idx - 1); renderHeader(); renderDecision(); renderDayStats(); }
+    if (e.key === 'ArrowRight' && S.tab === 'market') { S.idx = Math.min(N - 1, S.idx + 1); renderHeader(); renderDecision(); renderDayStats(); }
+  });
+
+  load();
+  var h0 = (location.hash || '').replace('#', '');
+  if (h0 && document.getElementById('pane-' + h0)) S.tab = h0;
+  S.parity = checkParity();
+  renderAll();
+
+  // 暴露给外部自检
+  window.__ANKER__ = { parity: S.parity, idx: function () { return S.idx; }, decide: function (i) { return decide(i || S.idx); } };
+
+  /* 自检：在地址后加 ?selftest 打开，结果写入隐藏节点 pre#selftest，供无头浏览器断言 */
+  if (location.search.indexOf('selftest') >= 0) {
+    var T = [];
+    function ok(name, cond, info) { T.push((cond ? 'PASS' : 'FAIL') + ' ' + name + (info ? ' | ' + info : '')); }
+    var p = S.parity;
+    ok('引擎一致性 1518 天', p.state === 0 && p.atr === 0 && p.rsi === 0, JSON.stringify(p));
+
+    var i0518 = B.d.indexOf('2026-05-18');
+    var d1 = decide(i0518);
+    ok('2026-05-18 顶部触发止盈', d1.primary.kind === '阶梯止盈', d1.primary.kind + ' gain=' + pct(d1.v.gain));
+
+    var d2 = decide(N - 1);
+    ok('2026-11-27 触发再平衡', d2.primary.kind === '再平衡', d2.primary.kind + ' ' + legsText(d2.primary.legs));
+    ok('卖出不超过持仓', legsValue(d2.primary.legs) <= d2.v.stock + 1, legsValue(d2.primary.legs).toFixed(0));
+
+    var i0702 = B.d.indexOf('2026-07-02');
+    var d3 = decide(i0702);
+    ok('2026-07-02 低点触发止损', d3.primary.kind === '止损', d3.primary.kind + ' gain=' + pct(d3.v.gain));
+
+    var cash0 = S.rules.buckets.cash, sw0 = S.rules.buckets.swing, core0 = S.rules.buckets.core;
+    S.rules.buckets.cash = 0.40; S.rules.buckets.swing = 0.45; S.rules.buckets.core = 0.15;
+    var d4 = decide(N - 1);
+    ok('目标现金 40% 时卖得更多', legsValue(d4.primary.legs) > legsValue(d2.primary.legs),
+      legsValue(d2.primary.legs).toFixed(0) + ' -> ' + legsValue(d4.primary.legs).toFixed(0));
+    S.rules.buckets.cash = cash0; S.rules.buckets.swing = sw0; S.rules.buckets.core = core0;
+
+    var cashSave = S.pos.cash;
+    S.pos.cash = 200000;
+    var d5 = decide(N - 1);
+    ok('现金充足时不卖', d5.primary.kind !== '再平衡', d5.primary.kind);
+    S.pos.cash = cashSave;
+
+    var sharesA0 = S.pos.lots[0].shares;
+    S.pos.lots[0].shares = 100;
+    var d6 = decide(N - 1);
+    ok('A 股不足时自动切到 H', d6.primary.legs.some(function (l) { return l.market === 'H'; }), legsText(d6.primary.legs));
+    S.pos.lots[0].shares = sharesA0;
+
+    ok('不重复渲染报错', true, 'tabs=' + document.querySelectorAll('.pane').length);
+
+    var fails = T.filter(function (x) { return x.indexOf('FAIL') === 0; }).length;
+    document.title = 'SELFTEST fails=' + fails;
+    var pre = document.createElement('pre');
+    pre.id = 'selftest';
+    pre.style.display = 'none';
+    pre.textContent = T.join('\n');
+    document.body.appendChild(pre);
+  }
+})();

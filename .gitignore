@@ -1,0 +1,16 @@
+# 构建产物
+platform/anker-platform.html
+platform/data.json
+platform/.serve/
+docs/index.html.bak
+
+# 数据库（可由 data/raw/*.csv 重建）
+data/anker.db
+
+# 真实持仓，绝不入库
+config/position.json
+
+# 系统垃圾
+.DS_Store
+__pycache__/
+*.pyc
