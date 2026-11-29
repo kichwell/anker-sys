@@ -60,6 +60,12 @@ def cmd_ingest(args) -> int:
         if os.path.abspath(path) != os.path.abspath(dst):
             shutil.copyfile(path, dst)
         print("  ✓ 写入 %d 条 → data/raw/%s" % (n, os.path.basename(dst)))
+    val_csv = os.path.join(raw_dir, "anker_300866_valuation.csv")
+    if (args.from_raw or not args.qfq) and os.path.exists(val_csv):
+        vrows = store.read_valuation_csv(val_csv)
+        if vrows:
+            print("[valuation] %d 条" % store.upsert_valuation(con, vrows))
+
     return 0 if ok else 1
 
 

@@ -90,6 +90,33 @@ def fetch_hk_kline(beg: str = "20260701", end: str = "20500101") -> Tuple[List[D
     return rows, meta
 
 
+def fetch_valuation(code: str = "300866") -> List[Dict]:
+    """东财估值明细：日频 PE_TTM / PS_TTM / PB_MRQ。"""
+    rows, page = [], 1
+    while True:
+        url = ("https://datacenter-web.eastmoney.com/api/data/v1/get"
+               "?reportName=RPT_VALUEANALYSIS_DET&columns=SECURITY_CODE,TRADE_DATE,PE_TTM,PS_TTM,PB_MRQ,CLOSE_PRICE"
+               "&filter=(SECURITY_CODE%%3D%%22%s%%22)&pageNumber=%d&pageSize=500"
+               "&sortColumns=TRADE_DATE&sortTypes=1" % (code, page))
+        d = json.loads(_get(url).decode("utf-8", "ignore"))
+        data = (d.get("result") or {}).get("data") or []
+        if not data:
+            break
+        for it in data:
+            rows.append({
+                "date": (it.get("TRADE_DATE") or "")[:10],
+                "pe": it.get("PE_TTM"),
+                "ps": it.get("PS_TTM"),
+                "pb": it.get("PB_MRQ"),
+                "close": it.get("CLOSE_PRICE"),
+            })
+        if page >= (d.get("result") or {}).get("pages", 1):
+            break
+        page += 1
+    rows.sort(key=lambda r: r["date"])
+    return rows
+
+
 def fetch_fx() -> Dict:
     d = json.loads(_get("https://open.er-api.com/v6/latest/USD"))
     r = d["rates"]
@@ -151,6 +178,19 @@ def main() -> int:
     path = os.path.join(store.ROOT, "data", "raw", "anker_00668_daily_hk.csv")
     write_raw(rows, path)
     print("✓ 入库 %d 条 → data/raw/%s" % (n, os.path.basename(path)))
+
+    val = fetch_valuation()
+    if val:
+        val_path = os.path.join(store.ROOT, "data", "raw", "anker_300866_valuation.csv")
+        with open(val_path, "w", encoding="utf-8-sig") as f:
+            f.write("日期,PE_TTM,PS_TTM,PB_MRQ,收盘\n")
+            for r in val:
+                f.write("%s,%s,%s,%s,%s\n" % (r["date"], r["pe"], r["ps"], r["pb"], r["close"]))
+        n = store.upsert_valuation(con, val)
+        print("估值 %d 条 ｜ %s → %s ｜ PE %.1f ｜ PS %.2f" % (
+            n, val[0]["date"], val[-1]["date"], val[-1]["pe"] or 0, val[-1]["ps"] or 0))
+    else:
+        print("⚠ 未取到估值数据")
 
     fx = fetch_fx()
     print("汇率 HKD/CNY = %.4f ｜ USD/CNY = %.4f ｜ %s" % (

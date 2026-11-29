@@ -45,6 +45,14 @@ CREATE TABLE IF NOT EXISTS trades (
     note TEXT DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS valuation (
+    date TEXT PRIMARY KEY,
+    pe REAL,
+    ps REAL,
+    pb REAL,
+    close REAL
+);
+
 CREATE TABLE IF NOT EXISTS snapshots (
     date TEXT PRIMARY KEY,
     equity REAL NOT NULL,
@@ -210,6 +218,36 @@ def save_position(position: Dict, config_dir: Optional[str] = None) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(position, f, ensure_ascii=False, indent=2)
         f.write("\n")
+
+
+def read_valuation_csv(path: str) -> List[Dict]:
+    rows = []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for raw in csv.DictReader(f):
+            try:
+                rows.append({
+                    "date": raw["日期"],
+                    "pe": float(raw["PE_TTM"]) if raw["PE_TTM"] else None,
+                    "ps": float(raw["PS_TTM"]) if raw["PS_TTM"] else None,
+                    "pb": float(raw["PB_MRQ"]) if raw["PB_MRQ"] else None,
+                    "close": float(raw["收盘"]) if raw["收盘"] else None,
+                })
+            except (KeyError, ValueError):
+                continue
+    return rows
+
+
+def upsert_valuation(con: sqlite3.Connection, rows: List[Dict]) -> int:
+    con.executemany(
+        "INSERT OR REPLACE INTO valuation (date,pe,ps,pb,close) VALUES (?,?,?,?,?)",
+        [(r["date"], r.get("pe"), r.get("ps"), r.get("pb"), r.get("close")) for r in rows])
+    con.commit()
+    return len(rows)
+
+
+def load_valuation(con: sqlite3.Connection) -> List[Dict]:
+    cur = con.execute("SELECT date,pe,ps,pb,close FROM valuation ORDER BY date")
+    return [dict(r) for r in cur.fetchall()]
 
 
 def load_events(con: sqlite3.Connection) -> List[Dict]:

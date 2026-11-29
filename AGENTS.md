@@ -22,7 +22,7 @@
 |---|---|---|
 | 1 | 产物是**单个** HTML，静态零外部资源，离线可用 | `./scripts/selftest.sh` 第 3 步 |
 | 2 | JS 引擎与 Python 参考实现**逐日一致**（1518/1518） | `?selftest` 的第一条断言 |
-| 3 | 自检 **10 条全过**，`document.title` 为 `SELFTEST fails=0` | `./scripts/selftest.sh` |
+| 3 | 自检全部断言通过，`document.title` 为 `SELFTEST fails=0` | `./scripts/selftest.sh` |
 | 4 | 数据校验通过 | `python3 -m src.cli verify` |
 | 5 | `platform/anker-platform.html` 由构建生成，**不可手改** | `python3 -m src.cli build --check` |
 | 6 | `config/position.json` 不入库；`docs/index.html` 是主人明确授权公开的持仓快照 | `git check-ignore config/position.json` 必须命中 |
@@ -35,6 +35,7 @@
 |---|---|---|
 | A/H 行情 + 汇率 | `qt.gtimg.cn/q=sz300866,hk00668,whHKDCNY` | 用内嵌收盘数据 |
 | 新闻检索 | `search-api-web.eastmoney.com/search/jsonp` | 用 `data/news.json` 快照 |
+| 估值（构建时） | `datacenter-web.eastmoney.com` PE/PS 日频 | 用 `data/raw/anker_300866_valuation.csv` |
 | 当天分时（双击） | `push2his.eastmoney.com/.../kline/get?klt=5` | 退化为「日线上下文」视图 |
 
 铁律：**价格实时，指标不实时**。状态分类、均线、ATR 一律基于最后一个收盘日；只有估值、权重、触发价用实时价。
@@ -155,7 +156,6 @@ CI 里没有 `config/position.json`（被 gitignore），因此 `build --docs` �
 ## 9. 当前已知缺口（别假装它们不存在）
 
 - 财报静默期规则写在 `rules.json` 里，但**尚未实现**（缺事件日历）
-- 无估值分位（缺 EPS / 一致预期数据）
 - 熔断需要 30 天账户快照，目前只有压力测试
 
 改这些之前先确认需求，不要"顺手补全"。

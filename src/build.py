@@ -73,6 +73,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
         "rsi": [round(f["rsi14"], 2) if f["rsi14"] else None for f in feat],
     }
 
+    val = store.load_valuation(con)
     news_path = os.path.join(ROOT, "data", "news.json")
     news = {"fetched_at": None, "items": []}
     if os.path.exists(news_path):
@@ -104,6 +105,11 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "v": [int(b["volume"]) for b in hbars],
         } if hbars else {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []},
         "ref": ref,
+        "val": {
+            "d": [v["date"] for v in val],
+            "pe": [round(v["pe"], 2) if v["pe"] else None for v in val],
+            "ps": [round(v["ps"], 3) if v["ps"] else None for v in val],
+        },
         "news": news,
         "defaults": {"rules": rules, "position": position},
         "research": {

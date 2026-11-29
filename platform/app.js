@@ -8,6 +8,7 @@
   var B = DATA.bars, N = B.c.length, REF = DATA.ref, RES = DATA.research;
   var H = DATA.hbars || { d: [], o: [], h: [], l: [], c: [], v: [] };
   var H_START = H.d.length ? H.d[0] : null;
+  var VAL = DATA.val || { d: [], pe: [], ps: [] };
 
   /* ---------- 实时层：打开页面时拉取，失败自动降级为内嵌快照 ---------- */
   var LIVE = { ok: false, a: null, h: null, fx: null, ts: '', err: '', at: 0 };
@@ -848,47 +849,75 @@
     tip.style.top = Math.max(4, e.clientY - r.top - 40) + 'px';
   }
 
-  /* ---------- AH 溢价迷你图 ---------- */
-  function premiumSVG() {
-    var wrap = el('premWrap');
-    if (!wrap) return '';
-    var a = ser();
-    var W = wrap.clientWidth || 1000, HGT = 96, padL = 6, padR = 58, padT = 10, padB = 14;
+  /* ---------- 估值分位（独立于股价窗口） ---------- */
+  function quantile(sorted, q) {
+    if (!sorted.length) return null;
+    var p = (sorted.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (p - lo);
+  }
+
+  function miniSVG(pts, unit, digits) {
+    if (!pts.length) return '<div class="note">无数据</div>';
+    var vals = pts.map(function (p) { return p.v; });
+    var sorted = vals.slice().sort(function (a, b) { return a - b; });
+    var p30 = quantile(sorted, 0.3), p70 = quantile(sorted, 0.7);
+    var cur = vals[vals.length - 1];
+    var lo = Math.min.apply(null, vals.concat([p30])), hi = Math.max.apply(null, vals.concat([p70]));
+    var pad = (hi - lo) * 0.1 || 0.1;
+    lo -= pad; hi += pad;
+    var W = 900, HGT = 118, padL = 6, padR = 62, padT = 10, padB = 18;
     var cw = W - padL - padR, ch = HGT - padT - padB;
-    var pts = [], k;
-    for (k = VIEW.start; k < VIEW.end; k++) {
-      var d = a[k].ref;
-      if (hIndexAt(d) != null) pts.push({ k: k, v: premAt(d) * 100 });
-    }
-    if (!pts.length) return '<div class="note">港股上市后才有 AH 溢价</div>';
-    var vs = pts.map(function (p) { return p.v; });
-    var lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
-    lo = Math.min(lo, 0) - 1; hi = Math.max(hi, 0) + 1;
-    function X(kk) { return padL + (kk - VIEW.start) / Math.max(1, VIEW.end - 1 - VIEW.start) * cw; }
+    function X(k) { return padL + k / Math.max(1, pts.length - 1) * cw; }
     function Y(v) { return padT + (hi - v) / (hi - lo) * ch; }
     var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
-    s.push('<line x1="' + padL + '" y1="' + Y(0) + '" x2="' + (padL + cw) + '" y2="' + Y(0) + '" stroke="#2e3a4f" stroke-dasharray="3 3"/>');
-    var dpath = '';
-    pts.forEach(function (p, j) { dpath += (j ? 'L' : 'M') + X(p.k).toFixed(1) + ',' + Y(p.v).toFixed(1); });
-    s.push('<path d="' + dpath + '" fill="none" stroke="#22d3ee" stroke-width="1.4"/>');
-    var last = pts[pts.length - 1];
-    s.push('<circle cx="' + X(last.k).toFixed(1) + '" cy="' + Y(last.v).toFixed(1) + '" r="3" fill="#22d3ee"/>');
-    s.push('<text x="' + (padL + cw + 8) + '" y="' + (Y(hi) + 10) + '" fill="#5f6b80" font-size="10">' + hi.toFixed(1) + '%</text>');
-    s.push('<text x="' + (padL + cw + 8) + '" y="' + (Y(lo) - 2) + '" fill="#5f6b80" font-size="10">' + lo.toFixed(1) + '%</text>');
+    s.push('<rect x="' + padL + '" y="' + Y(p70) + '" width="' + cw + '" height="' + (Y(p30) - Y(p70)) + '" fill="rgba(77,163,255,.06)"/>');
+    [[p30, '30分位', 13], [p70, '70分位', -5]].forEach(function (q) {
+      s.push('<line x1="' + padL + '" y1="' + Y(q[0]).toFixed(1) + '" x2="' + (padL + cw) + '" y2="' + Y(q[0]).toFixed(1) + '" stroke="#4d7fb0" stroke-width="1" stroke-dasharray="4 4" opacity=".85"/>');
+      s.push('<text x="' + (padL + 4) + '" y="' + (Y(q[0]) + q[2]).toFixed(1) + '" fill="#7ea6cc" font-size="10">' + q[1] + ' ' + q[0].toFixed(digits) + unit + '</text>');
+    });
+    var d = '';
+    pts.forEach(function (p, k) { d += (k ? 'L' : 'M') + X(k).toFixed(1) + ',' + Y(p.v).toFixed(1); });
+    s.push('<path d="' + d + '" fill="none" stroke="#22d3ee" stroke-width="1.4"/>');
+    s.push('<circle cx="' + X(pts.length - 1).toFixed(1) + '" cy="' + Y(cur).toFixed(1) + '" r="3.2" fill="#22d3ee"/>');
+    s.push('<text x="' + (padL + cw + 8) + '" y="' + (Y(cur) + 4).toFixed(1) + '" fill="#22d3ee" font-size="10" font-weight="600">' + cur.toFixed(digits) + unit + '</text>');
+    [0, Math.floor(pts.length / 2), pts.length - 1].forEach(function (k) {
+      s.push('<text x="' + X(k).toFixed(1) + '" y="' + (HGT - 5) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + pts[k].d.slice(2) + '</text>');
+    });
     s.push('</svg>');
     return s.join('');
   }
 
-  function renderPremium() {
-    var box = el('premBox');
+  function valCard(idx, title, tag, note, pts, unit, digits) {
+    if (!pts.length) return '<div class="card"><h2>' + title + '</h2><div class="note">暂无数据</div></div>';
+    var sorted = pts.map(function (p) { return p.v; }).sort(function (a, b) { return a - b; });
+    var p30 = quantile(sorted, 0.3), p70 = quantile(sorted, 0.7);
+    var cur = pts[pts.length - 1].v;
+    var rank = sorted.filter(function (x) { return x <= cur; }).length / sorted.length;
+    var color = rank >= 0.7 ? 'down' : (rank <= 0.3 ? 'up' : '');
+    return '<div class="card"><h2>' + title + ' <span class="tag">' + tag + '</span></h2>' +
+      '<div class="grid g4" style="margin-bottom:10px">' +
+        kv('当前', cur.toFixed(digits) + unit, note, color) +
+        kv('当前分位', pctp(rank, 0), '历史 ' + sorted.length + ' 个样本', color) +
+        kv('30 分位', p30.toFixed(digits) + unit, '', '') +
+        kv('70 分位', p70.toFixed(digits) + unit, '', '') +
+      '</div>' +
+      '<div id="mini' + idx + '">' + miniSVG(pts, unit, digits) + '</div></div>';
+  }
+
+  function renderValuation() {
+    var box = el('valBox');
     if (!box) return;
-    var cur = premAt(S.idx);
-    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">' +
-      '<span class="note">AH 溢价（H 折人民币 ÷ A − 1）</span>' +
-      '<span style="font-size:13px;font-weight:600" class="' + (cur < 0 ? 'down' : 'up') + '">' + pct(cur) + '</span></div>' +
-      '<div id="premWrap"></div>';
-    var w = el('premWrap');
-    if (w) w.innerHTML = premiumSVG();
+    var ah = [], i;
+    for (i = 0; i < N; i++) if (hIndexAt(i) != null) ah.push({ d: B.d[i], v: premAt(i) * 100 });
+    var pe = [], ps = [];
+    for (i = 0; i < VAL.d.length; i++) {
+      if (VAL.pe[i] != null) pe.push({ d: VAL.d[i], v: VAL.pe[i] });
+      if (VAL.ps[i] != null) ps.push({ d: VAL.d[i], v: VAL.ps[i] });
+    }
+    box.innerHTML =
+      valCard(0, 'AH 溢价', 'H 折人民币 ÷ A − 1', '负值=H 更便宜', ah, '%', 1) +
+      valCard(1, 'PE (TTM)', '股价 ÷ 每股收益', '滚动市盈率', pe, 'x', 1) +
+      valCard(2, 'PS (TTM)', '市值 ÷ 营业收入', '滚动市销率', ps, '', 2);
   }
 
   /* ---------- 双击：当天分时 ---------- */
@@ -1177,7 +1206,7 @@
     h.push('<div class="hint">按住拖动平移 ｜ Shift + 拖动测区间 ｜ 双击看当天分时 ｜ 滚轮缩放</div>');
     h.push('</div>');
 
-    h.push('<div class="card"><h2>AH 溢价</h2><div id="premBox"></div></div>');
+    h.push('<div id="valBox"></div>');
     h.push('<div class="card"><h2>当日数据</h2><div id="dayStats"></div></div>');
     h.push('<div id="intraOverlay"><div class="intra-card">');
     h.push('<div class="intra-head"><b id="intraTitle"></b><button class="btn sm ghost" id="intraClose">返回</button></div>');
@@ -1187,7 +1216,7 @@
     setRange();
     renderChart();
     renderDayStats();
-    renderPremium();
+    renderValuation();
 
     var seg = el('tfSeg');
     if (seg) seg.onclick = function (e) {
@@ -1198,7 +1227,7 @@
       MEAS = null;
       renderChart();
       renderDayStats();
-      renderPremium();
+      renderValuation();
     };
 
     var mseg = el('mktSeg');
@@ -1211,7 +1240,7 @@
     };
 
     var bl = el('btnLatest');
-    if (bl) bl.onclick = function () { S.idx = N - 1; setRange(); renderChart(); renderDayStats(); renderPremium(); renderHeader(); renderDecision(); };
+    if (bl) bl.onclick = function () { S.idx = N - 1; setRange(); renderChart(); renderDayStats(); renderValuation(); renderHeader(); renderDecision(); };
 
     var ic = el('intraClose');
     if (ic) ic.onclick = closeIntraday;
@@ -1649,6 +1678,8 @@
     ok('A 股不足时自动切到 H', d6.primary.legs.some(function (l) { return l.market === 'H'; }), legsText(d6.primary.legs));
     S.pos.lots[0].shares = sharesA0;
 
+    ok('估值序列已内嵌', VAL.d.length > 1000 && VAL.pe[VAL.pe.length - 1] > 0 && VAL.ps[VAL.ps.length - 1] > 0,
+      VAL.d.length + ' 天 ｜ PE ' + VAL.pe[VAL.pe.length - 1] + ' ｜ PS ' + VAL.ps[VAL.ps.length - 1]);
     ok('滚轮缩放且不滚页面', (function () {
       try {
         S.tf = 'D'; S.market = 'A'; setRange(); renderChart(false);
