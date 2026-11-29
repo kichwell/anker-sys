@@ -15,8 +15,4 @@ config/position.json
 __pycache__/
 *.pyc
 
-# CI 需要 workflow scope 才能推送；授权后 git add -f 恢复
-.github/workflows/test.yml
 
-# 授权 workflow 权限前先不推送
-.github/workflows/auto-update.yml
