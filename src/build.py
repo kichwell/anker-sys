@@ -73,6 +73,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
         "rsi": [round(f["rsi14"], 2) if f["rsi14"] else None for f in feat],
     }
 
+    fin = store.load_finance(con)
     val = store.load_valuation(con)
     news_path = os.path.join(ROOT, "data", "news.json")
     news = {"fetched_at": None, "items": []}
@@ -105,6 +106,9 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "v": [int(b["volume"]) for b in hbars],
         } if hbars else {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []},
         "ref": ref,
+        "fin": [{"d": f["date"], "q": f["qdate"], "l": f["label"], "rev": f["revenue"], "np": f["netprofit"],
+                 "yr": f["yoy_rev"], "yn": f["yoy_np"], "gm": f["gross_margin"], "roe": f["roe"],
+                 "eps": f["eps"], "bps": f["bps"]} for f in fin],
         "val": {
             "d": [v["date"] for v in val],
             "pe": [round(v["pe"], 2) if v["pe"] else None for v in val],

@@ -61,7 +61,8 @@ src/
   research.py     # 状态前瞻收益、zigzag 波段识别、阶梯回放
   build.py        # 打包：读 DB → 算 ref → 注入模板
   cli.py          # fetch / ingest / verify / research / build / serve
-  fetch.py        # 抓 A 股 300866 / 港股 00668 日线 + 汇率（联网模块，构建不依赖）
+  fetch.py        # 抓 A/H 日线、汇率、估值（联网，构建不依赖）
+  finance.py      # 抓历史财报（39 期）
 
 config/
   rules.json      # 规则契约（含 version + changelog）

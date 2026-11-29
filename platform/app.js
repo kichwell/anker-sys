@@ -1454,81 +1454,6 @@
     el('pane-research').innerHTML = h.join('');
   }
 
-  /* ================= 渲染：日志 ================= */
-  function renderJournal() {
-    var h = [];
-    h.push('<div class="card"><h2>记一笔 <span class="tag">本地保存</span></h2><div class="grid g3">');
-    h.push(field('日期', 'jDate', B.d[S.idx], 'date'));
-    h.push('<div class="field"><label class="f">方向</label><select id="jSide"><option value="卖出">卖出</option><option value="买入">买入</option></select></div>');
-    h.push('<div class="field"><label class="f">市场</label><select id="jMkt"><option value="A">A 股</option><option value="H">港股通</option></select></div>');
-    h.push(field('股数', 'jShares', '', 'number'));
-    h.push(field('价格', 'jPrice', '', 'number'));
-    h.push('<div class="field"><label class="f">规则标签</label><select id="jTag"><option value="rebalance">再平衡建现金</option><option value="ladder_L1">止盈 L1</option><option value="ladder_L2">止盈 L2</option><option value="stop">止损</option><option value="">无（手动/情绪单）</option></select></div>');
-    h.push('</div><div class="row"><button class="btn pri" id="btnAddTrade">记录</button><button class="btn ghost" id="btnExport">导出 JSON</button><button class="btn ghost" id="btnImport">导入</button><input type="file" id="fileImp" accept=".json" style="display:none"></div></div>');
-
-    h.push('<div class="card"><h2>交易记录与守规率</h2><div id="jStats"></div><div id="jTable"></div></div>');
-    el('pane-journal').innerHTML = h.join('');
-    renderJournalTable();
-
-    el('btnAddTrade').onclick = function () {
-      var t = {
-        date: el('jDate').value, side: el('jSide').value, market: el('jMkt').value,
-        shares: +el('jShares').value || 0, price: +el('jPrice').value || 0, tag: el('jTag').value
-      };
-      if (!t.shares || !t.price) return;
-      S.trades.push(t); save(); renderJournalTable();
-    };
-    el('btnExport').onclick = function () {
-      var blob = new Blob([JSON.stringify({ pos: S.pos, rules: S.rules, trades: S.trades }, null, 2)], { type: 'application/json' });
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = 'anker-platform-backup.json'; a.click();
-    };
-    el('btnImport').onclick = function () { el('fileImp').click(); };
-    el('fileImp').onchange = function (e) {
-      var file = e.target.files[0]; if (!file) return;
-      var fr = new FileReader();
-      fr.onload = function () {
-        try {
-          var o = JSON.parse(fr.result);
-          if (o.pos) S.pos = o.pos;
-          if (o.rules) S.rules = o.rules;
-          if (o.trades) S.trades = o.trades;
-          save(); renderAll();
-        } catch (err) { alert('导入失败：' + err.message); }
-      };
-      fr.readAsText(file);
-    };
-  }
-
-  function renderJournalTable() {
-    var st = el('jStats');
-    if (st) {
-      if (!S.trades.length) st.innerHTML = '<div class="note">还没有记录。每次成交都记一笔，守规率才有意义。</div>';
-      else {
-        var ok = S.trades.filter(function (t) { return t.tag; }).length;
-        st.innerHTML = '<div class="grid g3">' +
-          kv('累计笔数', S.trades.length + ' 笔', '本地', '') +
-          kv('守规率', pctp(ok / S.trades.length, 0), ok + ' / ' + S.trades.length, ok / S.trades.length >= 0.8 ? 'up' : 'down') +
-          kv('最近一笔', S.trades[S.trades.length - 1].date, S.trades[S.trades.length - 1].side, '') + '</div>';
-      }
-    }
-    var tb = el('jTable');
-    if (!tb) return;
-    if (!S.trades.length) { tb.innerHTML = ''; return; }
-    var h = ['<table style="margin-top:14px"><thead><tr><th>日期</th><th>方向</th><th>市场</th><th class="num">股数</th><th class="num">价格</th><th>标签</th><th></th></tr></thead><tbody>'];
-    S.trades.slice().reverse().forEach(function (t, i) {
-      var real = S.trades.length - 1 - i;
-      h.push('<tr><td>' + t.date + '</td><td>' + t.side + '</td><td>' + t.market + '</td><td class="num">' + t.shares + '</td><td class="num">' + t.price + '</td><td>' + (t.tag ? '<span class="chip ok">守规</span>' : '<span class="chip warn">无标签</span>') + '</td><td><button class="btn sm ghost" data-del="' + real + '">删</button></td></tr>');
-    });
-    h.push('</tbody></table>');
-    tb.innerHTML = h.join('');
-    tb.onclick = function (e) {
-      var b = e.target.closest('[data-del]'); if (!b) return;
-      S.trades.splice(+b.getAttribute('data-del'), 1); save(); renderJournalTable();
-    };
-  }
-
-
   /* ================= 渲染：新闻 ================= */
   function newsList() {
     var base = NEWS_LIVE ? NEWS_LIVE.slice() : [];
@@ -1569,6 +1494,188 @@
     el('pane-news').innerHTML = h.join('');
   }
 
+  /* ================= 渲染：财报 ================= */
+  var FIN_MODE = 'A';
+
+  function finAnnual() {
+    var out = [];
+    (DATA.fin || []).forEach(function (f) {
+      if (f.l !== '年报') return;
+      out.push({
+        label: f.d.slice(0, 4), rev: f.rev / 1e8, np: f.np / 1e8,
+        yoyRev: f.yr, yoyNp: f.yn, gm: f.gm, roe: f.roe, eps: f.eps,
+        nm: f.rev ? f.np / f.rev * 100 : null
+      });
+    });
+    return out;
+  }
+
+  function finQuarter() {
+    var byYear = {};
+    (DATA.fin || []).forEach(function (f) {
+      var y = f.d.slice(0, 4), m = f.d.slice(5, 7);
+      byYear[y] = byYear[y] || {};
+      byYear[y][m] = f;
+    });
+    var out = [];
+    Object.keys(byYear).sort().forEach(function (y) {
+      var m = byYear[y], q1 = m['03'], h1 = m['06'], q3 = m['09'], fy = m['12'];
+      function push(tag, rev, np, base) {
+        var r = rev / 1e8, p = np / 1e8;
+        out.push({
+          label: y + tag, rev: r, np: p,
+          yoyRev: base && base.rev ? (r / base.rev - 1) * 100 : null,
+          yoyNp: base && base.np ? (p / base.np - 1) * 100 : null,
+          gm: m[tag === 'Q1' ? '03' : tag === 'Q2' ? '06' : tag === 'Q3' ? '09' : '12'].gm,
+          roe: m[tag === 'Q1' ? '03' : tag === 'Q2' ? '06' : tag === 'Q3' ? '09' : '12'].roe,
+          eps: null, nm: rev ? np / rev * 100 : null
+        });
+      }
+      var prev = out.filter(function (x) { return x.label.indexOf(String(+y - 1)) === 0; });
+      function prevQ(tag) {
+        for (var i = 0; i < prev.length; i++) if (prev[i].label === (+y - 1) + tag) return prev[i];
+        return null;
+      }
+      if (q1) push('Q1', q1.rev, q1.np, prevQ('Q1'));
+      if (h1 && q1) push('Q2', h1.rev - q1.rev, h1.np - q1.np, prevQ('Q2'));
+      if (q3 && h1) push('Q3', q3.rev - h1.rev, q3.np - h1.np, prevQ('Q3'));
+      if (fy && q3) push('Q4', fy.rev - q3.rev, fy.np - q3.np, prevQ('Q4'));
+    });
+    return out;
+  }
+
+  function finData() { return FIN_MODE === 'A' ? finAnnual() : finQuarter(); }
+
+  function finChart(o) {
+    var cats = o.cats, n = cats.length;
+    if (!n) return '<div class="note">无数据</div>';
+    var W = 1080, HGT = 280, padL = 48, padR = 54, padT = 26, padB = 34;
+    var cw = W - padL - padR, ch = HGT - padT - padB;
+    var bars = o.bars || [], lines = o.lines || [];
+    var bmax = 0;
+    bars.forEach(function (b) { b.data.forEach(function (v) { if (v != null && Math.abs(v) > bmax) bmax = Math.abs(v); }); });
+    bmax = bmax * 1.18 || 1;
+
+    var lvals = [];
+    lines.forEach(function (l) { l.data.forEach(function (v) { if (v != null) lvals.push(v); }); });
+    var lmin = 0, lmax = 1;
+    if (lvals.length) {
+      var sorted = lvals.slice().sort(function (a, b) { return a - b; });
+      var p10 = sorted[Math.floor(sorted.length * 0.1)];
+      var p90 = sorted[Math.floor(sorted.length * 0.9)];
+      lmin = Math.min(0, p10); lmax = Math.max(0, p90);
+      var lp = (lmax - lmin) * 0.18 || 1;
+      lmin -= lp; lmax += lp;
+    }
+
+    function X(k) { return padL + (n === 1 ? cw / 2 : k / (n - 1) * cw); }
+    function YB(v) { return padT + (bmax - v) / (2 * bmax) * ch; }
+    function YL(v) { return padT + (lmax - v) / (lmax - lmin) * ch; }
+
+    var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
+
+    // 柱状轴（左）
+    var zeroY = YB(0);
+    s.push('<line x1="' + padL + '" y1="' + zeroY + '" x2="' + (padL + cw) + '" y2="' + zeroY + '" stroke="#2a3446"/>');
+    if (bars.length) {
+      s.push('<text x="' + (padL - 6) + '" y="' + (zeroY + 4) + '" fill="#5f6b80" font-size="10" text-anchor="end">0</text>');
+      s.push('<text x="' + (padL - 6) + '" y="' + (padT + 8) + '" fill="#5f6b80" font-size="10" text-anchor="end">' + bmax.toFixed(0) + '</text>');
+      s.push('<line x1="' + padL + '" y1="' + padT + '" x2="' + (padL + cw) + '" y2="' + padT + '" stroke="#1a2231" stroke-dasharray="3 3"/>');
+    }
+    // 折线轴（右）
+    if (lines.length) {
+      s.push('<text x="' + (padL + cw + 8) + '" y="' + (padT + 8) + '" fill="#5f6b80" font-size="10">' + lmax.toFixed(0) + '%</text>');
+      s.push('<text x="' + (padL + cw + 8) + '" y="' + (HGT - padB + 4) + '" fill="#5f6b80" font-size="10">' + lmin.toFixed(0) + '%</text>');
+      if (lmin < 0 && lmax > 0) s.push('<line x1="' + padL + '" y1="' + YL(0) + '" x2="' + (padL + cw) + '" y2="' + YL(0) + '" stroke="#1a2231" stroke-dasharray="3 3"/>');
+    }
+
+    bars.forEach(function (b) {
+      var bw = Math.max(2, Math.min(26, (cw / Math.max(1, n)) * 0.55));
+      b.data.forEach(function (v, k) {
+        if (v == null) return;
+        var y1 = YB(v);
+        s.push('<rect x="' + (X(k) - bw / 2).toFixed(1) + '" y="' + Math.min(zeroY, y1).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.abs(y1 - zeroY).toFixed(1) + '" fill="' + b.color + '" opacity=".85" rx="2"/>');
+      });
+    });
+
+    lines.forEach(function (l) {
+      var d = '', started = false;
+      l.data.forEach(function (v, k) {
+        if (v == null) { started = false; return; }
+        d += (started ? 'L' : 'M') + X(k).toFixed(1) + ',' + YL(v).toFixed(1);
+        started = true;
+      });
+      if (d) s.push('<path d="' + d + '" fill="none" stroke="' + l.color + '" stroke-width="1.8"/>');
+    });
+
+    var step = Math.max(1, Math.ceil(n / 8));
+    cats.forEach(function (c, k) {
+      if (k % step && k !== n - 1) return;
+      var xx = Math.max(padL + 14, Math.min(padL + cw - 14, X(k)));
+      s.push('<text x="' + xx.toFixed(1) + '" y="' + (HGT - 10) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + c + '</text>');
+    });
+
+    var lx = padL;
+    bars.concat(lines).forEach(function (x) {
+      s.push('<rect x="' + lx + '" y="6" width="8" height="8" rx="2" fill="' + x.color + '"/>');
+      s.push('<text x="' + (lx + 12) + '" y="14" fill="#98a4b8" font-size="10">' + x.name + '</text>');
+      lx += 30 + x.name.length * 13;
+    });
+    s.push('</svg>');
+    return s.join('');
+  }
+
+  function finTable(rows) {
+    var h = ['<table><thead><tr><th>期次</th><th class="num">营收(亿)</th><th class="num">同比</th><th class="num">归母(亿)</th><th class="num">同比</th><th class="num">毛利率</th><th class="num">净利率</th><th class="num">ROE</th></tr></thead><tbody>'];
+    rows.slice().reverse().slice(0, 14).forEach(function (r) {
+      h.push('<tr><td>' + r.label + '</td>' +
+        '<td class="num">' + fmt(r.rev, 1) + '</td>' +
+        '<td class="num ' + cls(r.yoyRev) + '">' + pct(r.yoyRev == null ? null : r.yoyRev / 100) + '</td>' +
+        '<td class="num">' + fmt(r.np, 2) + '</td>' +
+        '<td class="num ' + cls(r.yoyNp) + '">' + pct(r.yoyNp == null ? null : r.yoyNp / 100) + '</td>' +
+        '<td class="num">' + (r.gm == null ? '—' : r.gm.toFixed(1) + '%') + '</td>' +
+        '<td class="num">' + (r.nm == null ? '—' : r.nm.toFixed(1) + '%') + '</td>' +
+        '<td class="num">' + (r.roe == null ? '—' : r.roe.toFixed(1) + '%') + '</td></tr>');
+    });
+    h.push('</tbody></table>');
+    return h.join('');
+  }
+
+  function renderFinance() {
+    var d = finData();
+    var h = [];
+    h.push('<div class="card"><h2>财报 <span class="tag">' + ((DATA.fin || []).length) + ' 期 · 2014 → 2026Q3</span></h2>');
+    h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">');
+    h.push('<div class="seg" id="finSeg"><button data-m="A" class="' + (FIN_MODE === 'A' ? 'on' : '') + '">年度</button><button data-m="Q" class="' + (FIN_MODE === 'Q' ? 'on' : '') + '">单季</button></div>');
+    h.push('<span class="note">' + (FIN_MODE === 'A' ? '年报口径' : '单季 = 累计值差分；毛利率/ROE 仍为累计口径') + '</span></div>');
+    h.push('<div class="grid g2">');
+    h.push('<div class="card" style="background:#101722;margin:0"><h2>营业收入（亿元）· 同比</h2><div id="fin1"></div></div>');
+    h.push('<div class="card" style="background:#101722;margin:0"><h2>归母净利润（亿元）· 同比</h2><div id="fin2"></div></div>');
+    h.push('</div>');
+    h.push('<div class="grid g2" style="margin-top:14px">');
+    h.push('<div class="card" style="background:#101722;margin:0"><h2>毛利率 / 净利率</h2><div id="fin3"></div></div>');
+    h.push('<div class="card" style="background:#101722;margin:0"><h2>ROE（加权）</h2><div id="fin4"></div></div>');
+    h.push('</div>');
+    h.push('</div>');
+    h.push('<div class="card"><h2>关键指标</h2>' + finTable(d) + '</div>');
+    el('pane-finance').innerHTML = h.join('');
+
+    var cats = d.map(function (x) { return x.label; });
+    el('fin1').innerHTML = finChart({ cats: cats, bars: [{ name: '营收', data: d.map(function (x) { return x.rev; }), color: '#3b82f6' }], lines: [{ name: '同比%', data: d.map(function (x) { return x.yoyRev; }), color: '#22d3ee' }] });
+    el('fin2').innerHTML = finChart({ cats: cats, bars: [{ name: '归母', data: d.map(function (x) { return x.np; }), color: '#f59e0b' }], lines: [{ name: '同比%', data: d.map(function (x) { return x.yoyNp; }), color: '#22d3ee' }] });
+    el('fin3').innerHTML = finChart({ cats: cats, bars: [], lines: [
+      { name: '毛利率', data: d.map(function (x) { return x.gm; }), color: '#a78bfa' },
+      { name: '净利率', data: d.map(function (x) { return x.nm; }), color: '#34d399' }] });
+    el('fin4').innerHTML = finChart({ cats: cats, bars: [], lines: [{ name: 'ROE', data: d.map(function (x) { return x.roe; }), color: '#ff5a68' }] });
+
+    var seg = el('finSeg');
+    if (seg) seg.onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      FIN_MODE = b.getAttribute('data-m');
+      renderFinance();
+    };
+  }
+
   /* ================= 生命周期 ================= */
   function save() {
     try { localStorage.setItem(LS, JSON.stringify({ pos: S.pos, rules: S.rules, trades: S.trades, v: DATA.meta.version })); } catch (e) { }
@@ -1585,7 +1692,7 @@
   }
 
   function renderAll() {
-    renderHeader(); renderDecision(); renderMarket(); renderRules(); renderResearch(); renderNews(); renderJournal();
+    renderHeader(); renderDecision(); renderMarket(); renderRules(); renderResearch(); renderNews(); renderFinance();
     switchTab(S.tab);
   }
 

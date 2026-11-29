@@ -53,6 +53,20 @@ CREATE TABLE IF NOT EXISTS valuation (
     close REAL
 );
 
+CREATE TABLE IF NOT EXISTS finance (
+    date TEXT PRIMARY KEY,
+    qdate TEXT,
+    label TEXT,
+    revenue REAL,
+    netprofit REAL,
+    yoy_rev REAL,
+    yoy_np REAL,
+    gross_margin REAL,
+    roe REAL,
+    eps REAL,
+    bps REAL
+);
+
 CREATE TABLE IF NOT EXISTS snapshots (
     date TEXT PRIMARY KEY,
     equity REAL NOT NULL,
@@ -243,6 +257,39 @@ def upsert_valuation(con: sqlite3.Connection, rows: List[Dict]) -> int:
         [(r["date"], r.get("pe"), r.get("ps"), r.get("pb"), r.get("close")) for r in rows])
     con.commit()
     return len(rows)
+
+
+def upsert_finance(con: sqlite3.Connection, rows: List[Dict]) -> int:
+    con.executemany(
+        "INSERT OR REPLACE INTO finance (date,qdate,label,revenue,netprofit,yoy_rev,yoy_np,gross_margin,roe,eps,bps)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [(r["date"], r.get("qdate"), r.get("label"), r.get("revenue"), r.get("netprofit"),
+          r.get("yoy_rev"), r.get("yoy_np"), r.get("gross_margin"), r.get("roe"),
+          r.get("eps"), r.get("bps")) for r in rows])
+    con.commit()
+    return len(rows)
+
+
+def load_finance(con: sqlite3.Connection) -> List[Dict]:
+    cur = con.execute("SELECT date,qdate,label,revenue,netprofit,yoy_rev,yoy_np,gross_margin,roe,eps,bps"
+                      " FROM finance ORDER BY date")
+    return [dict(r) for r in cur.fetchall()]
+
+
+def read_finance_csv(path: str) -> List[Dict]:
+    rows = []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for raw in csv.DictReader(f):
+            def num(k):
+                v = raw.get(k)
+                return float(v) if v not in (None, "", "None") else None
+            rows.append({
+                "date": raw["报告期"], "qdate": raw.get("季度"), "label": raw.get("类型"),
+                "revenue": num("营业收入"), "netprofit": num("归母净利润"),
+                "yoy_rev": num("营收同比"), "yoy_np": num("净利同比"),
+                "gross_margin": num("毛利率"), "roe": num("ROE"), "eps": num("EPS"), "bps": num("BPS"),
+            })
+    return rows
 
 
 def load_valuation(con: sqlite3.Connection) -> List[Dict]:
