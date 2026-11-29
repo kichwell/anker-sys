@@ -638,27 +638,29 @@
 
   /* ================= 渲染：头部 ================= */
   function renderHeader() {
-    var d = B.d[S.idx], last = S.idx === N - 1;
-    el('subtitle').textContent = 'A 股 + 港股通 · 交易日 ' + DATA.meta.start + ' → ' + DATA.meta.end + ' · ' + N + ' 根K线';
-    el('pillDate').innerHTML = '<b>' + d + '</b>' + (last ? '' : ' <span class="amber">回放</span>');
-    el('pillVer').textContent = '契约 v' + S.rules._meta.version;
-    var lv = liveText(), pl = el('pillLive');
-    if (pl) { pl.className = lv.cls; pl.innerHTML = lv.html; pl.title = LIVE.ok ? ('行情源：腾讯财经 ｜ ' + LIVE.ts) : (LIVE.err || '快照'); }
-    var pp = el('pillPos');
-    if (pp) {
-      var st = (S.pos._meta || {}).status || 'ASSUMED';
-      var totalShares = (S.pos.lots || []).reduce(function (a, l) { return a + (l.shares || 0); }, 0);
-      var txt = st === 'CONFIRMED' ? '✓ 持仓已确认'
-        : (totalShares ? '⚠ 汇率待确认' : '⚠ 未录入持仓');
-      pp.className = 'pill' + (st === 'CONFIRMED' ? '' : ' warn');
-      pp.textContent = txt;
-      pp.style.display = '';
+    var st;
+    if (S.idx !== N - 1) st = { c: 'amber', t: '回放 ' + B.d[S.idx] };
+    else if (LIVE.ok) st = { c: 'green', t: LIVE.ts.slice(0, 10) === todayStr() ? '实时' : '已收盘' };
+    else if (LIVE.err) st = { c: 'red', t: '离线 · 快照' };
+    else st = { c: 'gray', t: '连接中' };
+    var dot = el('dot'), tx = el('statusText');
+    if (dot) dot.className = 'stat-dot ' + st.c;
+    if (tx) tx.textContent = st.t;
+    var fm = el('footMeta');
+    if (fm) {
+      var p = S.parity || { state: -1, atr: -1, rsi: -1, total: 0 };
+      var ok = p.state === 0 && p.atr === 0 && p.rsi === 0;
+      fm.textContent = '契约 v' + S.rules._meta.version + ' · 引擎' + (ok ? '一致 ' + p.total + '/' + p.total : '不一致') +
+        ' · 数据截至 ' + B.d[N - 1];
     }
-    var p = S.parity || checkParity();
-    var ok = p.state === 0 && p.atr === 0 && p.rsi === 0;
-    el('pillParity').innerHTML = ok
-      ? '<span class="up">● 引擎一致</span> ' + p.total + '/' + p.total
-      : '<span class="down">● 不一致</span> 状态' + p.state + ' ATR' + p.atr + ' RSI' + p.rsi;
+  }
+
+  function tickClock() {
+    var c = el('clock');
+    if (!c) return;
+    var d = new Date();
+    c.textContent = [d.getHours(), d.getMinutes(), d.getSeconds()]
+      .map(function (n) { return String(n).padStart(2, '0'); }).join(':');
   }
 
   /* ================= 渲染：决策 ================= */
@@ -670,7 +672,6 @@
     h.push('<div class="card"><h2>今日状态 <span class="tag">' + B.d[S.idx] + '</span></h2>');
     if (LIVE.ok) {
       var staleDays = weekdaysBetween(B.d[N - 1], todayStr());
-      h.push('<div class="note" style="margin-bottom:10px">价格与触发价用实时行情（' + LIVE.ts + '）；状态、均线、ATR 基于 ' + B.d[N - 1] + ' 收盘，不因盘中波动重算。</div>');
       if (staleDays >= 1) h.push('<div class="warnbox" style="margin-bottom:12px">K 线截至 ' + B.d[N - 1] + '，之后已有 ' + staleDays + ' 个交易日。行情是新的，但均线/状态/ATR 还没补上之后的收盘 —— 运行 <code>make fetch &amp;&amp; make news &amp;&amp; make pub</code> 即可补齐。</div>');
     }
     h.push('<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px">');
@@ -708,7 +709,7 @@
     D.triggers.forEach(function (t) {
       h.push('<tr><td>' + t.type + '</td><td class="num"><b>' + fmt(t.a) + '</b></td><td class="num">' + fmt(t.h) + '</td><td class="num">' + (t.legs || '—') + '</td><td class="muted">' + t.note + '</td></tr>');
     });
-    h.push('</tbody></table><div class="hint">' + (LIVE.ok ? 'A/H 现价来自实时行情（' + LIVE.ts + '）' : 'H 股价取自 00668.HK 收盘') + '；股数为卖出该市场时的数量。</div></div>');
+    h.push('</tbody></table><div class="hint">股数为卖出该市场时的数量；价格随行情实时更新。</div></div>');
 
     // 风险
     h.push('<div class="card"><h2>风险预算</h2><div class="list">');
@@ -1191,8 +1192,11 @@
   if (h0 && document.getElementById('pane-' + h0)) S.tab = h0;
   S.parity = checkParity();
   renderAll();
+  tickClock();
+  setInterval(tickClock, 1000);
   loadLive();
   setInterval(function () { if (!document.hidden) loadLive(); }, 60000);
+  setInterval(function () { if (!document.hidden && S.tab === 'news') loadNewsLive(); }, 3600000);
 
   // 暴露给外部自检
   window.__ANKER__ = { parity: S.parity, idx: function () { return S.idx; }, decide: function (i) { return decide(i || S.idx); } };

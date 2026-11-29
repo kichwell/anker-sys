@@ -30,6 +30,14 @@ header.top{display:flex;align-items:center;justify-content:space-between;gap:16p
 .pill{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 13px;font-size:12px;color:var(--tx2);white-space:nowrap}
 .pill b{color:var(--tx);font-weight:600}
 .pill.warn{border-color:#5a3a12;background:#241a0d;color:var(--amber)}
+.status-bar{display:flex;align-items:center;gap:9px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 14px 6px 12px}
+.stat-dot{width:8px;height:8px;border-radius:50%;background:var(--tx3);flex:none}
+.stat-dot.green{background:var(--up);box-shadow:0 0 0 3px rgba(47,208,122,.16);animation:pulse 2s infinite}
+.stat-dot.amber{background:var(--amber);box-shadow:0 0 0 3px rgba(255,176,32,.16)}
+.stat-dot.red{background:var(--down);box-shadow:0 0 0 3px rgba(255,90,104,.16)}
+.stat-dot.gray{background:var(--tx3)}
+.stat-text{font-size:12.5px;color:var(--tx2)}
+.clock{font-size:13px;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:.4px;border-left:1px solid var(--line);padding-left:10px;margin-left:2px}
 nav.tabs{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:18px;overflow-x:auto}
 nav.tabs button{flex:1;min-width:74px;background:none;border:0;color:var(--tx2);font-size:13px;padding:9px 10px;border-radius:9px;cursor:pointer;font-family:inherit;transition:.15s}
 nav.tabs button:hover{color:var(--tx);background:var(--card2)}
@@ -134,15 +142,12 @@ details[open] summary:before{content:"▾ "}
       <div class="mark">安</div>
       <div>
         <h1>安克创新<em>300866 · A+H</em></h1>
-        <p id="subtitle">交易纪律平台 · 加载中…</p>
       </div>
     </div>
-    <div class="top-right">
-      <div class="pill" id="pillPos"></div>
-      <div class="pill" id="pillLive">—</div>
-      <div class="pill" id="pillDate">—</div>
-      <div class="pill" id="pillParity">—</div>
-      <div class="pill" id="pillVer">—</div>
+    <div class="status-bar">
+      <span class="stat-dot gray" id="dot"></span>
+      <span class="stat-text" id="statusText">连接中</span>
+      <span class="clock" id="clock">--:--:--</span>
     </div>
   </header>
 
@@ -166,7 +171,7 @@ details[open] summary:before{content:"▾ "}
 
   <div class="foot">
     本平台是个人交易纪律工具，不构成投资建议 · 所有计算在本地浏览器完成，不上传任何数据<br>
-    规则改动请修改 <b>config/rules.json</b> 并升级版本号
+    <span id="footMeta" style="opacity:.7"></span>
   </div>
 </div>
 

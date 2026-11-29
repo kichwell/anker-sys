@@ -63,6 +63,7 @@ src/
 
 config/
   rules.json      # 规则契约（含 version + changelog）
+  position.published.json  # 授权公开的持仓快照，CI 构建 docs 用
   position.example.json  # 空模板（入库）
   position.json   # 真实持仓（gitignore）
 
@@ -142,11 +143,18 @@ make check        # docs/index.html 是否与源码同步
 
 ---
 
-## 8. 当前已知缺口（别假装它们不存在）
+## 8. 自动更新（GitHub Actions）
+
+`.github/workflows/auto-update.yml` 每交易日 16:05 CST 全量更新、每小时刷新新闻，构建后自检并自动提交。
+CI 里没有 `config/position.json`（被 gitignore），因此 `build --docs` 会回退到 `config/position.published.json`。
+**更新持仓时两个文件都要改**，否则线上会停在旧持仓。
+
+---
+
+## 9. 当前已知缺口（别假装它们不存在）
 
 - 财报静默期规则写在 `rules.json` 里，但**尚未实现**（缺事件日历）
 - 无估值分位（缺 EPS / 一致预期数据）
 - 熔断需要 30 天账户快照，目前只有压力测试
-- 行情更新仍是手动导 CSV
 
 改这些之前先确认需求，不要"顺手补全"。

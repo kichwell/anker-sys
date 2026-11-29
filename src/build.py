@@ -53,7 +53,10 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
 
     hbars = store.load_bars(con, adj="hk", code="00668")
     rules = store.load_rules()
-    position = store.load_position()
+    if docs and not os.path.exists(os.path.join(store.CONFIG_DIR, "position.json")):
+        position = store.load_json(os.path.join(store.CONFIG_DIR, "position.published.json"))
+    else:
+        position = store.load_position()
     if public and not docs:
         position = _public_position(position)
 

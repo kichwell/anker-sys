@@ -1,0 +1,23 @@
+{
+  "_meta": {
+    "status": "PUBLISHED",
+    "note": "这是主人明确授权公开的持仓快照，供 CI 构建 docs/index.html 使用。更新持仓时请同步本文件。",
+    "as_of": "2026-11-27"
+  },
+  "cash": 0,
+  "fx": 0.8526,
+  "h_price": 94.85,
+  "opened": null,
+  "lots": [
+    {
+      "market": "A",
+      "shares": 3000,
+      "cost": 103.606
+    },
+    {
+      "market": "H",
+      "shares": 8000,
+      "cost": 94.947
+    }
+  ]
+}
