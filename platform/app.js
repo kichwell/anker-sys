@@ -45,6 +45,15 @@
     }, 6000);
   }
 
+  function weekdaysBetween(a, b) {
+    var d0 = new Date(a + 'T00:00:00'), d1 = new Date(b + 'T00:00:00'), n = 0;
+    for (var d = new Date(d0.getTime() + 86400000); d < d1; d = new Date(d.getTime() + 86400000)) {
+      var w = d.getDay();
+      if (w !== 0 && w !== 6) n++;
+    }
+    return n;
+  }
+
   function todayStr() {
     var d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -659,7 +668,11 @@
     var acls = p.kind === '止损' ? 'a-stop' : (p.kind === '加仓' ? 'a-buy' : (p.kind === '观察' ? 'a-hold' : 'a-sell'));
 
     h.push('<div class="card"><h2>今日状态 <span class="tag">' + B.d[S.idx] + '</span></h2>');
-    if (LIVE.ok) h.push('<div class="note" style="margin-bottom:10px">价格与触发价用实时行情（' + LIVE.ts + '）；状态、均线、ATR 基于 ' + B.d[N - 1] + ' 收盘，不因盘中波动重算。</div>');
+    if (LIVE.ok) {
+      var staleDays = weekdaysBetween(B.d[N - 1], todayStr());
+      h.push('<div class="note" style="margin-bottom:10px">价格与触发价用实时行情（' + LIVE.ts + '）；状态、均线、ATR 基于 ' + B.d[N - 1] + ' 收盘，不因盘中波动重算。</div>');
+      if (staleDays >= 1) h.push('<div class="warnbox" style="margin-bottom:12px">K 线截至 ' + B.d[N - 1] + '，之后已有 ' + staleDays + ' 个交易日。行情是新的，但均线/状态/ATR 还没补上之后的收盘 —— 运行 <code>make fetch &amp;&amp; make news &amp;&amp; make pub</code> 即可补齐。</div>');
+    }
     h.push('<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px">');
     h.push('<span class="state-badge s-' + f.state + '">● ' + f.state + '</span>');
     h.push('<span class="note" style="max-width:620px">' + stateNote(f.state) + '</span></div>');
