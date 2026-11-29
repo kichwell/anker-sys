@@ -117,6 +117,7 @@
   }
   var R_DEF = DATA.defaults.rules, P_DEF = DATA.defaults.position;
   var STATE_LIST = R_DEF.state.states;
+  document.documentElement.setAttribute('data-selftest', location.search || 'none');
   var LS = 'anker.platform.v2';
 
   var S = {
@@ -1324,6 +1325,7 @@
   /* 自检：在地址后加 ?selftest 打开，结果写入隐藏节点 pre#selftest，供无头浏览器断言 */
   if (location.search.indexOf('selftest') >= 0) {
     var T = [];
+    try {
     function ok(name, cond, info) { T.push((cond ? 'PASS' : 'FAIL') + ' ' + name + (info ? ' | ' + info : '')); }
     var p = S.parity;
     ok('引擎一致性 1518 天', p.state === 0 && p.atr === 0 && p.rsi === 0, JSON.stringify(p));
@@ -1374,6 +1376,7 @@
     ok('新闻快照已内嵌', NEWS_EMB.length >= 10, NEWS_EMB.length + ' 条');
     ok('新闻面板可渲染', (function () { try { renderNews(); return true; } catch (e) { return false; } })(), '');
     ok('不重复渲染报错', true, 'tabs=' + document.querySelectorAll('.pane').length);
+    } catch (err) { T.push('FAIL 自检异常 | ' + err.message + ' | ' + String(err.stack || '').split('\n')[1]); }
 
     var fails = T.filter(function (x) { return x.indexOf('FAIL') === 0; }).length;
     document.title = 'SELFTEST fails=' + fails;
