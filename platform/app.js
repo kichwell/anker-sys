@@ -668,7 +668,7 @@
       var near = Math.abs((e.clientX - r.left) - dotX) < 26;
       drag = {
         mode: near ? 'scrub' : 'pan',
-        x0: e.clientX, start0: VIEW.start, end0: VIEW.end,
+        x0: e.clientX, y0: e.clientY, start0: VIEW.start, end0: VIEW.end,
         anchor: i, moved: false
       };
       if (near) { MEAS = { anchor: i, cur: i }; S.idx = i; }
@@ -678,6 +678,7 @@
 
     wrap.onpointermove = function (e) {
       if (!drag) { hover(e); return; }
+      if (!drag.moved && Math.abs(e.clientX - drag.x0) < 4 && Math.abs(e.clientY - drag.y0) < 4) return;
       drag.moved = true;
       if (drag.mode === 'pan') {
         var per = (SC.i1 - SC.i0) / Math.max(1, SC.cw);
@@ -701,9 +702,19 @@
     function endDrag(e) {
       if (!drag) return;
       var wasScrub = drag.mode === 'scrub';
+      var moved = drag.moved;
       drag = null;
       try { wrap.releasePointerCapture(e.pointerId); } catch (err) { }
-      if (wasScrub) { renderHeader(); renderDecision(); renderDayStats(); }
+      if (!moved) {
+        // 单击背景：把时间轴跳到被点的那一天
+        MEAS = null;
+        S.idx = idxAt(e.clientX);
+        renderChart(true);
+        paintCursor();
+        renderHeader(); renderDecision(); renderDayStats();
+      } else if (wasScrub) {
+        renderHeader(); renderDecision(); renderDayStats();
+      }
     }
     wrap.onpointerup = endDrag;
     wrap.onpointercancel = endDrag;
@@ -886,10 +897,8 @@
     h.push('</div>');
     h.push('<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">');
     if (H.d.length) h.push('<label class="note" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="chkH"' + (S.showH ? ' checked' : '') + '> <span style="color:#22d3ee">●</span> 叠加 H 股（折人民币）</label>');
-    h.push('<span class="note">拖动平移 · 拖白点测区间 · 双击复位</span></div></div>');    h.push('<div id="chartWrap"></div>');
-    h.push('<div style="display:flex;gap:12px;align-items:center;margin-top:10px">');
-    h.push('<input id="scrub" class="rng" type="range" min="0" max="' + (N - 1) + '" value="' + S.idx + '">');
-    h.push('<button class="btn sm ghost" id="btnLatest">最新</button></div>');
+    h.push('<button class="btn sm ghost" id="btnLatest">回到最新</button>');
+    h.push('<span class="note">点击跳转 · 拖动平移 · 拖白点测区间 · 双击复位</span></div></div>');    h.push('<div id="chartWrap"></div>');
     h.push('<div class="legend">');
     h.push('<span><i style="background:#ff5a68"></i>涨</span><span><i style="background:#2fd07a"></i>跌</span><span><i style="background:#ffb020"></i>MA20</span><span><i style="background:#a78bfa"></i>MA60</span>');
     if (H.d.length) h.push('<span><i style="background:#22d3ee"></i>H 股折人民币</span>');
@@ -911,18 +920,6 @@
       Array.prototype.forEach.call(seg.children, function (c) { c.classList.toggle('on', c === b); });
       setRange(S.range);
       renderChart();
-    };
-    var sc = el('scrub');
-    if (sc) sc.oninput = function () {
-      S.idx = +sc.value;
-      if (S.idx < VIEW.start || S.idx >= VIEW.end) {
-        var span = VIEW.end - VIEW.start;
-        VIEW.end = Math.min(N, S.idx + Math.round(span * 0.2));
-        VIEW.start = Math.max(0, VIEW.end - span);
-        renderChart(true);
-      }
-      paintCursor();
-      scheduleDecision();
     };
     var bl = el('btnLatest');
     if (bl) bl.onclick = function () { S.idx = N - 1; setRange(S.range); renderAll(); };
@@ -1375,6 +1372,19 @@
     })(), '');
     ok('新闻快照已内嵌', NEWS_EMB.length >= 10, NEWS_EMB.length + ' 条');
     ok('新闻面板可渲染', (function () { try { renderNews(); return true; } catch (e) { return false; } })(), '');
+    ok('点击图表可跳转时间轴', (function () {
+      try {
+        renderChart(false);
+        var wrap = el('chartWrap'), before = S.idx;
+        var r = wrap.getBoundingClientRect();
+        var x = r.left + 200, y = r.top + 120;
+        wrap.dispatchEvent(new PointerEvent('pointerdown', { clientX: x, clientY: y, bubbles: true, pointerId: 1 }));
+        wrap.dispatchEvent(new PointerEvent('pointerup', { clientX: x, clientY: y, bubbles: true, pointerId: 1 }));
+        var okk = S.idx !== before;
+        S.idx = N - 1; renderChart(false); paintCursor();
+        return okk;
+      } catch (e) { return false; }
+    })(), '');
     ok('不重复渲染报错', true, 'tabs=' + document.querySelectorAll('.pane').length);
     } catch (err) { T.push('FAIL 自检异常 | ' + err.message + ' | ' + String(err.stack || '').split('\n')[1]); }
 
