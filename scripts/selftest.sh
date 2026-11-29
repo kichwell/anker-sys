@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 全量自检：构建 → 数据校验 → 零外部依赖 → 无头浏览器 9 条断言
-# 任何 AI 工具改完代码都应跑这个：./scripts/selftest.sh
+# 全量自检：构建 → 数据校验 → 零外部依赖 → 无头浏览器断言
+# 本机与 GitHub Actions 通用：./scripts/selftest.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,6 +24,7 @@ if [ -z "$CHROME" ]; then
   for c in \
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
     "$(command -v google-chrome || true)" \
+    "$(command -v google-chrome-stable || true)" \
     "$(command -v chromium || true)" \
     "$(command -v chromium-browser || true)"; do
     if [ -n "$c" ] && [ -x "$c" ]; then CHROME="$c"; break; fi
@@ -33,14 +34,37 @@ if [ -z "$CHROME" ]; then
   echo "✗ 找不到 Chrome，请设置 CHROME_BIN"
   exit 2
 fi
+echo "  浏览器: $CHROME"
 
 PROFILE="$(mktemp -d)"
 DUMP="$(mktemp)"
-trap 'rm -rf "$PROFILE" "$DUMP"' EXIT
+ERR="$(mktemp)"
+trap 'rm -rf "$PROFILE" "$DUMP" "$ERR"' EXIT
 
-"$CHROME" --headless=new --disable-gpu --no-sandbox --user-data-dir="$PROFILE" \
-  --dump-dom --virtual-time-budget=4000 \
-  "file://$PWD/platform/anker-platform.html?selftest" >"$DUMP" 2>/dev/null || true
+URL="file://$PWD/platform/anker-platform.html?selftest"
+
+dump() {
+  "$CHROME" "--headless=$1" --disable-gpu --no-sandbox --disable-dev-shm-usage \
+    --allow-file-access-from-files --user-data-dir="$PROFILE" \
+    --dump-dom --virtual-time-budget=6000 "$URL" >"$DUMP" 2>"$ERR" || true
+}
+
+dump new
+if ! grep -q 'id="selftest"' "$DUMP"; then
+  echo "· 首次取不到结果，改用 headless=old 重试"
+  rm -rf "$PROFILE"
+  PROFILE="$(mktemp -d)"
+  dump old
+fi
+
+if ! grep -q 'id="selftest"' "$DUMP"; then
+  echo "✗ 浏览器没跑出结果"
+  echo "  DOM 字节数: $(wc -c <"$DUMP")"
+  echo "  标题: $(grep -o '<title>[^<]*' "$DUMP" | head -1 || true)"
+  echo "  Chrome stderr（末 15 行）:"
+  tail -15 "$ERR" | sed 's/^/    /' || true
+  exit 1
+fi
 
 python3 - "$DUMP" <<'PY'
 import html
@@ -57,12 +81,14 @@ text = html.unescape(m).strip()
 print(text)
 fails = [line for line in text.splitlines() if line.startswith("FAIL")]
 if fails:
-    print("\n✗ %d 条断言失败" % len(fails))
+    print("")
+    print("✗ %d 条断言失败" % len(fails))
     sys.exit(1)
 t = re.search(r"<title>(.*?)</title>", doc)
 title = t.group(1) if t else ""
 if "fails=0" not in title:
     print("✗ title 异常: %s" % title)
     sys.exit(1)
-print("\n✓ 全部通过 (%s)" % title)
+print("")
+print("✓ 全部通过 (%s)" % title)
 PY
