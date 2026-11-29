@@ -59,7 +59,7 @@ src/
   research.py     # 状态前瞻收益、zigzag 波段识别、阶梯回放
   build.py        # 打包：读 DB → 算 ref → 注入模板
   cli.py          # fetch / ingest / verify / research / build / serve
-  fetch.py        # 抓港股 00668 行情与汇率（唯一联网模块，构建不依赖）
+  fetch.py        # 抓 A 股 300866 / 港股 00668 日线 + 汇率（联网模块，构建不依赖）
 
 config/
   rules.json      # 规则契约（含 version + changelog）
@@ -78,7 +78,8 @@ scripts/          # build.sh / selftest.sh
 make build        # 生成私人版 HTML
 make pub          # 生成 docs/index.html（含真实持仓）
 make pub-safe     # 生成持仓清零版
-make fetch        # 抓港股行情与汇率（联网）
+make update       # 抓 A/H 行情 + 汇率 + 新闻 + 重建（收盘后一条命令）
+make fetch        # 只抓行情与汇率（联网）
 make test         # 数据校验 + 无头浏览器 10 条断言
 make serve        # 起本地服务，手机同 WiFi 可访问
 make check        # docs/index.html 是否与源码同步

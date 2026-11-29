@@ -129,7 +129,8 @@ anker-sys/
 ### 命令
 
 ```bash
-python3 -m src.cli fetch                             # 抓港股 00668 行情 + 汇率（联网）
+make update           # 收盘后一条命令：抓 A/H 日线 + 汇率 + 新闻 → 重建
+python3 -m src.cli fetch                             # 只抓行情（A 股 + 港股 + 汇率）
 python3 -m src.cli ingest --qfq <csv> --raw <csv>   # 导入/更新 A 股行情
 python3 -m src.cli verify                            # 数据校验
 python3 -m src.cli research                          # 研究结论（文本）

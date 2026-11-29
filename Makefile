@@ -19,6 +19,13 @@ serve:            ## 本地起服务，手机同 WiFi 可访问
 check:            ## 校验 docs/index.html 是否与源码同步
 	python3 -m src.cli build --docs --check
 
+update:           ## 一条命令：抓 A/H 行情 + 汇率 + 新闻 + 重建（收盘后跑）
+	python3 -m src.cli fetch
+	python3 -m src.cli news
+	python3 -m src.cli build
+	python3 -m src.cli build --docs
+	@echo "✓ 已重建，git push 后线上生效"
+
 fetch:            ## 抓港股 00668 行情与汇率（联网）
 	python3 -m src.cli fetch
 

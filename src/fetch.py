@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import store
 
+A_CODE = "300866"
 HK_CODE = "00668"
 UA = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
@@ -24,6 +25,43 @@ def _get(url: str, timeout: int = 20) -> bytes:
     req = urllib.request.Request(url, headers=UA)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
+
+
+def fetch_a_kline(beg: str = "20200801", end: str = "20500101") -> Tuple[List[Dict], Dict]:
+    url = (
+        "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+        "?secid=0.%s&fields1=f1,f2,f3,f4,f5,f6"
+        "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
+        "&klt=101&fqt=1&beg=%s&end=%s" % (A_CODE, beg, end)
+    )
+    payload = json.loads(_get(url))
+    data = payload.get("data") or {}
+    rows = []
+    for line in data.get("klines", []):
+        p = line.split(",")
+        rows.append({
+            "date": p[0], "open": float(p[1]), "close": float(p[2]),
+            "high": float(p[3]), "low": float(p[4]), "volume": float(p[5]),
+            "amount": float(p[6]), "turnover": float(p[10]),
+        })
+    return rows, {"code": data.get("code"), "name": data.get("name")}
+
+
+def consistency(new_rows: List[Dict], old_rows: List[Dict]) -> Tuple[int, int, float]:
+    """对比新旧重叠区间：返回 (重叠天数, 不一致天数, 最大绝对差)。"""
+    old = {r["date"]: r["close"] for r in old_rows}
+    overlap = diff = 0
+    worst = 0.0
+    for r in new_rows:
+        c = old.get(r["date"])
+        if c is None:
+            continue
+        overlap += 1
+        d = abs(c - r["close"])
+        worst = max(worst, d)
+        if d > 0.02:
+            diff += 1
+    return overlap, diff, worst
 
 
 def fetch_hk_kline(beg: str = "20260701", end: str = "20500101") -> Tuple[List[Dict], Dict]:
@@ -81,6 +119,24 @@ def write_raw(rows: List[Dict], path: str) -> None:
 
 
 def main() -> int:
+    con = store.connect()
+    # A 股：与本地重叠区间做一致性校验，避免两套前复权基准拼接出跳空
+    a_rows, a_meta = fetch_a_kline()
+    old_a = store.load_bars(con, adj="qfq", code=A_CODE)
+    if not a_rows:
+        print("✗ 未取到 A 股数据")
+        return 1
+    overlap, diff, worst = consistency(a_rows, old_a)
+    print("A 股 %s ｜ %d 根 ｜ %s → %s ｜ 最新 %.2f" % (
+        a_meta.get("name"), len(a_rows), a_rows[0]["date"], a_rows[-1]["date"], a_rows[-1]["close"]))
+    print("  重叠 %d 天 ｜ 不一致 %d 天 ｜ 最大差 %.4f" % (overlap, diff, worst))
+    if overlap and diff / overlap > 0.01:
+        print("  ✗ 与本地前复权基准差异过大，已跳过写入（避免拼出跳空）")
+    else:
+        store.upsert_bars(con, a_rows, adj="qfq", code=A_CODE)
+        write_raw(a_rows, os.path.join(store.ROOT, "data", "raw", "anker_300866_daily_qfq.csv"))
+        print("  ✓ A 股入库 %d 条，原始 CSV 已同步" % len(a_rows))
+
     rows, meta = fetch_hk_kline()
     if not rows:
         print("✗ 未取到港股数据")
@@ -89,7 +145,6 @@ def main() -> int:
         meta.get("code"), meta.get("name"), len(rows),
         rows[0]["date"], rows[-1]["date"], rows[-1]["close"]))
 
-    con = store.connect()
     n = store.upsert_bars(con, rows, adj="hk", code=HK_CODE)
     path = os.path.join(store.ROOT, "data", "raw", "anker_00668_daily_hk.csv")
     write_raw(rows, path)
