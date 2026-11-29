@@ -159,3 +159,21 @@ python3 -m src.cli build                             # 重新打包 HTML
 ## 一句话
 
 你已经证明了自己选得对。这个平台唯一的任务，是让你**在不想卖的那天，也必须卖一点**。
+
+
+---
+
+## 发布与协作
+
+- **发布**：见 [deploy.md](deploy.md)。三个档位：局域网 `make serve`、GitHub Pages（推荐）、Netlify Drop。
+- **隐私**：`platform/anker-platform.html` 内嵌真实持仓，**永不上传**；发布只用 `make pub` 生成的公开版。
+- **交给别的 AI**：仓库根目录的 [AGENTS.md](AGENTS.md) 是硬约束契约（不变量、文件地图、禁止事项）。让对方先读它，再跑 `make test` 确认基线。
+- **验收标准**：`make test` 全绿 + `make check` 通过。断言是产品的一部分，不许为了让测试变绿而放宽。
+
+```bash
+make build   # 私人版 HTML
+make pub     # 公开版 + docs/index.html
+make test    # 构建 + 校验 + 9 条浏览器断言 + 零外部依赖
+make serve   # 局域网访问
+make check   # 产物是否与源码同步
+```

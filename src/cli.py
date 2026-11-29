@@ -137,7 +137,7 @@ def cmd_serve(args) -> int:
         print("服务已启动（Ctrl-C 停止）")
         print("  本机  http://127.0.0.1:%d/" % args.port)
         print("  局域网 http://%s:%d/   ← 手机同一 WiFi 可直接打开" % (ip, args.port))
-        print("  注意：这是局域网地址，公网访问需要托管在别处（见 deploy.md）")
+        print("  当前为%s版，仅同一 WiFi 内可见；切勿做端口转发（见 deploy.md）" % ("公开" if args.public else "私人（含持仓）"))
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
