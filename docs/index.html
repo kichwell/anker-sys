@@ -642,24 +642,39 @@ details[open] summary:before{content:"▾ "}
 
   function floorLot(x, lot) { return Math.max(0, Math.floor(x / lot) * lot); }
 
-  /* ================= 图表 ================= */
+  /* ================= 图表（拖拽平移 / 拖点测量） ================= */
   var RANGE_N = { '1M': 21, '3M': 63, '6M': 126, '1Y': 244, '3Y': 732, 'ALL': N };
-
-  function rangeStart() {
-    var n = RANGE_N[S.range] || 244;
-    return Math.max(0, N - n);
-  }
-
   var STATE_COLOR = {
     '趋势上行': '#2fd07a', '趋势内回调': '#4da3ff', '高位震荡': '#ffb020',
     '区间震荡': '#8b93a7', '破位下行': '#ff5a68', '超跌': '#a78bfa', '数据不足': '#333c4d'
   };
+  var VIEW = { start: Math.max(0, N - 244), end: N };
+  var MEAS = null;
+  var SC = null;
+  var _raf = null;
+
+  function setRange(r) {
+    var n = RANGE_N[r] || 244;
+    VIEW.end = N;
+    VIEW.start = Math.max(0, N - n);
+  }
+
+  function clampView() {
+    var span = Math.max(20, VIEW.end - VIEW.start);
+    if (VIEW.start < 0) { VIEW.start = 0; VIEW.end = span; }
+    if (VIEW.end > N) { VIEW.end = N; VIEW.start = Math.max(0, N - span); }
+  }
+
+  function Xof(i) { return SC.padL + (i - SC.i0) / Math.max(1, SC.i1 - 1 - SC.i0) * SC.cw; }
+  function Yof(v) { return SC.padT + (SC.maxP - v) / (SC.maxP - SC.minP) * SC.ch; }
+  function chartX(i) { return SC ? Xof(i) : 0; }
+  function yOfClose(i) { return SC ? Yof(B.c[i]) : 0; }
 
   function chartSVG() {
     var wrap = el('chartWrap');
     var W = (wrap && wrap.clientWidth) || 1000, HGT = (wrap && wrap.clientHeight) || 420;
-    var i0 = rangeStart(), i1 = N, n = i1 - i0;
-    var padL = 6, padR = 58, padT = 12, padB = 96;
+    var i0 = VIEW.start, i1 = VIEW.end, n = i1 - i0;
+    var padL = 6, padR = 58, padT = 12, padB = 60;
     var cw = W - padL - padR, ch = HGT - padT - padB;
 
     var minP = Infinity, maxP = -Infinity, i, k;
@@ -673,146 +688,240 @@ details[open] summary:before{content:"▾ "}
         if (hv > maxP) maxP = hv;
       }
     }
+    if (!isFinite(minP) || !isFinite(maxP)) { minP = 0; maxP = 1; }
     var pad = (maxP - minP) * 0.06 || 1;
     minP -= pad; maxP += pad;
 
-    function X(i) { return padL + (i - i0) / Math.max(1, n - 1) * cw; }
-    function Y(v) { return padT + (maxP - v) / (maxP - minP) * ch; }
+    SC = { i0: i0, i1: i1, minP: minP, maxP: maxP, W: W, H: HGT, padL: padL, padR: padR, padT: padT, ch: ch, cw: cw };
 
     var s = [];
     s.push('<svg id="chart" viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none">');
     s.push('<defs><linearGradient id="gline" x1="0" y1="0" x2="0" y2="1">');
     s.push('<stop offset="0" stop-color="#4da3ff" stop-opacity=".28"/><stop offset="1" stop-color="#4da3ff" stop-opacity="0"/></linearGradient></defs>');
 
-    // 网格
     for (k = 0; k <= 4; k++) {
-      var yv = minP + (maxP - minP) * k / 4, yy = Y(yv);
+      var yv = minP + (maxP - minP) * k / 4, yy = Yof(yv);
       s.push('<line x1="' + padL + '" y1="' + yy + '" x2="' + (padL + cw) + '" y2="' + yy + '" stroke="#1c2431" stroke-width="1"/>');
       s.push('<text x="' + (padL + cw + 8) + '" y="' + (yy + 4) + '" fill="#5f6b80" font-size="10">' + yv.toFixed(1) + '</text>');
     }
 
-    // 面积 / K线
     if (n <= 260) {
       var bw = Math.max(1, (cw / n) * 0.62);
-      var up = '#ff5a68', dn = '#2fd07a'; // A 股习惯：红涨绿跌
+      var up = '#ff5a68', dn = '#2fd07a';
       for (i = i0; i < i1; i++) {
-        var isUp = B.c[i] >= B.o[i];
-        var col = isUp ? up : dn;
-        var cx = X(i);
-        s.push('<line x1="' + cx.toFixed(1) + '" y1="' + Y(B.h[i]).toFixed(1) + '" x2="' + cx.toFixed(1) + '" y2="' + Y(B.l[i]).toFixed(1) + '" stroke="' + col + '" stroke-width="1"/>');
-        var y1 = Y(Math.max(B.o[i], B.c[i])), y2 = Y(Math.min(B.o[i], B.c[i]));
+        var col = B.c[i] >= B.o[i] ? up : dn;
+        var cx = Xof(i);
+        s.push('<line x1="' + cx.toFixed(1) + '" y1="' + Yof(B.h[i]).toFixed(1) + '" x2="' + cx.toFixed(1) + '" y2="' + Yof(B.l[i]).toFixed(1) + '" stroke="' + col + '" stroke-width="1"/>');
+        var y1 = Yof(Math.max(B.o[i], B.c[i])), y2 = Yof(Math.min(B.o[i], B.c[i]));
         s.push('<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, y2 - y1).toFixed(1) + '" fill="' + col + '" opacity=".92"/>');
       }
     } else {
-      var area = 'M' + X(i0) + ',' + Y(B.c[i0]);
-      for (i = i0 + 1; i < i1; i++) area += 'L' + X(i).toFixed(1) + ',' + Y(B.c[i]).toFixed(1);
-      area += 'L' + X(i1 - 1) + ',' + (padT + ch) + 'L' + X(i0) + ',' + (padT + ch) + 'Z';
+      var area = 'M' + Xof(i0) + ',' + Yof(B.c[i0]);
+      for (i = i0 + 1; i < i1; i++) area += 'L' + Xof(i).toFixed(1) + ',' + Yof(B.c[i]).toFixed(1);
+      area += 'L' + Xof(i1 - 1) + ',' + (padT + ch) + 'L' + Xof(i0) + ',' + (padT + ch) + 'Z';
       s.push('<path d="' + area + '" fill="url(#gline)"/>');
-      var line = 'M' + X(i0).toFixed(1) + ',' + Y(B.c[i0]).toFixed(1);
-      for (i = i0 + 1; i < i1; i++) line += 'L' + X(i).toFixed(1) + ',' + Y(B.c[i]).toFixed(1);
+      var line = 'M' + Xof(i0).toFixed(1) + ',' + Yof(B.c[i0]).toFixed(1);
+      for (i = i0 + 1; i < i1; i++) line += 'L' + Xof(i).toFixed(1) + ',' + Yof(B.c[i]).toFixed(1);
       s.push('<path d="' + line + '" fill="none" stroke="#4da3ff" stroke-width="1.6" stroke-linejoin="round"/>');
     }
 
-    // 均线
     ['ma20', 'ma60'].forEach(function (key, idx2) {
       var col = idx2 === 0 ? '#ffb020' : '#a78bfa', d = '', started = false;
       for (i = i0; i < i1; i++) {
         var v = F[i][key]; if (v == null) continue;
-        d += (started ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1);
+        d += (started ? 'L' : 'M') + Xof(i).toFixed(1) + ',' + Yof(v).toFixed(1);
         started = true;
       }
       if (d) s.push('<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="1.1" opacity=".8"/>');
     });
 
-    // H 股（折人民币），仅上市后
     if (S.showH && H.d.length) {
       var hd = '', on = false;
       for (i = i0; i < i1; i++) {
         if (!hListed(i)) { on = false; continue; }
         var hv2 = hPriceAt(i) * S.pos.fx;
-        hd += (on ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(hv2).toFixed(1);
+        hd += (on ? 'L' : 'M') + Xof(i).toFixed(1) + ',' + Yof(hv2).toFixed(1);
         on = true;
       }
       if (hd) s.push('<path d="' + hd + '" fill="none" stroke="#22d3ee" stroke-width="1.3" stroke-dasharray="4 3" opacity=".9"/>');
     }
 
-    // 成交量（用 95 分位缩放，避免早期天量把近期压成一条线）
     var vols = [];
     for (i = i0; i < i1; i++) vols.push(B.v[i]);
     vols.sort(function (a, b) { return a - b; });
     var vmax = vols[Math.floor(vols.length * 0.95)] || 1;
-    var vh = 42, vy = padT + ch + 22;
+    var vh = 40, vy = padT + ch + 12;
     for (i = i0; i < i1; i++) {
       var bh = Math.min(1, B.v[i] / vmax) * vh;
       var upv = i > 0 ? B.c[i] >= B.c[i - 1] : true;
-      s.push('<rect x="' + X(i).toFixed(1) + '" y="' + (vy + vh - bh).toFixed(1) + '" width="' + Math.max(1, cw / n - 0.4).toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + (upv ? '#ff5a68' : '#2fd07a') + '" opacity=".5"/>');
+      s.push('<rect x="' + Xof(i).toFixed(1) + '" y="' + (vy + vh - bh).toFixed(1) + '" width="' + Math.max(1, cw / n - 0.4).toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + (upv ? '#ff5a68' : '#2fd07a') + '" opacity=".5"/>');
     }
 
-    // 状态色带
-    var ry = vy + vh + 10, rh = 5;
+    var ry = vy + vh + 6, rh = 4;
     for (i = i0; i < i1; i++) {
-      s.push('<rect x="' + X(i).toFixed(1) + '" y="' + ry + '" width="' + Math.max(1, cw / n + 0.3).toFixed(1) + '" height="' + rh + '" fill="' + (STATE_COLOR[F[i].state] || '#333') + '" opacity=".9"/>');
+      s.push('<rect x="' + Xof(i).toFixed(1) + '" y="' + ry + '" width="' + Math.max(1, cw / n + 0.3).toFixed(1) + '" height="' + rh + '" fill="' + (STATE_COLOR[F[i].state] || '#333') + '" opacity=".9"/>');
     }
 
-    // 当前价 / 回放线
-    s.push('<line id="xh" x1="' + X(S.idx) + '" y1="' + padT + '" x2="' + X(S.idx) + '" y2="' + (ry + rh) + '" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" opacity=".55"/>');
-    s.push('<circle id="xdot" cx="' + X(S.idx) + '" cy="' + Y(B.c[S.idx]) + '" r="3.5" fill="#fff"/>');
-
-    // x 轴标签
-    var ticks = 4;
-    for (k = 0; k <= ticks; k++) {
-      var ii = Math.round(i0 + (n - 1) * k / ticks);
-      s.push('<text x="' + X(ii).toFixed(1) + '" y="' + (HGT - 8) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + B.d[ii].slice(2) + '</text>');
+    if (S.idx >= i0 && S.idx < i1) {
+      s.push('<line id="xh" x1="' + Xof(S.idx) + '" y1="' + padT + '" x2="' + Xof(S.idx) + '" y2="' + (ry + rh) + '" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" opacity=".55"/>');
+      s.push('<circle id="xdot" cx="' + Xof(S.idx) + '" cy="' + Yof(B.c[S.idx]) + '" r="4" fill="#fff" stroke="#0a0d13" stroke-width="1.5" style="cursor:ew-resize"/>');
     }
     s.push('</svg>');
     return s.join('');
   }
 
-  function renderChart() {
+  function paintCursor() {
+    var xh = el('xh'), xdot = el('xdot');
+    var inView = S.idx >= VIEW.start && S.idx < VIEW.end;
+    if (xh && xdot) {
+      if (!inView) { xh.setAttribute('opacity', '0'); xdot.setAttribute('opacity', '0'); }
+      else {
+        xh.setAttribute('opacity', '.55'); xdot.setAttribute('opacity', '1');
+        xh.setAttribute('x1', Xof(S.idx)); xh.setAttribute('x2', Xof(S.idx));
+        xdot.setAttribute('cx', Xof(S.idx)); xdot.setAttribute('cy', Yof(B.c[S.idx]));
+      }
+    }
+    paintMeasure();
+  }
+
+  function paintMeasure() {
+    var layer = el('measLayer');
+    if (!layer) return;
+    if (!MEAS || SC == null) { layer.style.display = 'none'; return; }
+    var a = MEAS.anchor, b = MEAS.cur;
+    if (Math.abs(a - b) < 1) { layer.style.display = 'none'; return; }
+    var xa = Xof(a), xb = Xof(b);
+    var p0 = B.c[a], p1 = B.c[b];
+    var chg = p1 / p0 - 1, up = chg >= 0;
+    var col = up ? '#ff5a68' : '#2fd07a';
+    var band = el('mBand2');
+    band.style.left = Math.min(xa, xb) + 'px';
+    band.style.width = Math.abs(xb - xa) + 'px';
+    band.style.background = up ? 'rgba(255,90,104,.10)' : 'rgba(47,208,122,.10)';
+    var la = el('mA2'), lb = el('mB2');
+    la.style.left = xa + 'px';
+    lb.style.left = xb + 'px';
+    lb.style.borderLeftColor = col;
+    var txt = el('mTxt2');
+    txt.textContent = fmt(p0) + ' → ' + fmt(p1) + '   ' + (up ? '+' : '') + (chg * 100).toFixed(2) + '%   ' + Math.abs(b - a) + ' 日';
+    txt.style.color = col;
+    var tx = Math.min(xa, xb) + 8;
+    if (tx > SC.W - 240) tx = Math.max(SC.padL + 4, SC.W - 245);
+    txt.style.left = tx + 'px';
+    layer.style.display = '';
+  }
+
+  function renderChart(keepMeasure) {
     var wrap = el('chartWrap');
     if (!wrap) return;
-    wrap.innerHTML = chartSVG() + '<div id="tip"></div>';
-    wrap.onmousemove = function (e) {
+    if (!keepMeasure) MEAS = null;
+    wrap.innerHTML = chartSVG() +
+      '<div id="measLayer" style="position:absolute;inset:0;pointer-events:none;display:none">' +
+      '<div id="mBand2" style="position:absolute;top:0;bottom:0"></div>' +
+      '<div id="mA2" style="position:absolute;top:0;bottom:0;border-left:1px dashed rgba(255,255,255,.45)"></div>' +
+      '<div id="mB2" style="position:absolute;top:0;bottom:0;border-left:1px dashed #fff"></div>' +
+      '<div id="mTxt2" style="position:absolute;top:8px;font-size:11.5px;font-weight:600;white-space:nowrap"></div>' +
+      '</div><div id="tip"></div>';
+    paintCursor();
+    bindChart(wrap);
+  }
+
+  function idxAt(clientX) {
+    var wrap = el('chartWrap'), r = wrap.getBoundingClientRect();
+    var x = clientX - r.left - SC.padL;
+    var ratio = x / Math.max(1, SC.cw);
+    var i = Math.round(SC.i0 + ratio * (SC.i1 - 1 - SC.i0));
+    return Math.max(SC.i0, Math.min(SC.i1 - 1, i));
+  }
+
+  function bindChart(wrap) {
+    var drag = null;
+
+    wrap.onpointerdown = function (e) {
+      if (!SC) return;
+      var i = idxAt(e.clientX);
+      var dotX = (S.idx >= VIEW.start && S.idx < VIEW.end) ? Xof(S.idx) : -999;
       var r = wrap.getBoundingClientRect();
-      var i0 = rangeStart(), n = N - i0;
-      var padL = 6, padR = 58;
-      var x = e.clientX - r.left;
-      var ratio = (x - padL) / (r.width - padL - padR);
-      var idx = Math.max(i0, Math.min(N - 1, Math.round(i0 + ratio * (n - 1))));
-      var svg = el('chart'), xh = el('xh'), xdot = el('xdot');
-      var W = r.width, Hh = r.height;
-      var X = padL + (idx - i0) / Math.max(1, n - 1) * (W - padL - padR);
-      var minP = Infinity, maxP = -Infinity, i;
-      for (i = i0; i < N; i++) { if (B.l[i] < minP) minP = B.l[i]; if (B.h[i] > maxP) maxP = B.h[i]; }
-      var pad2 = (maxP - minP) * 0.06 || 1; minP -= pad2; maxP += pad2;
-      var ch = Hh - 12 - 96;
-      var Y = function (v) { return 12 + (maxP - v) / (maxP - minP) * ch; };
-      if (xh) { xh.setAttribute('x1', X); xh.setAttribute('x2', X); xh.setAttribute('opacity', '.9'); }
-      if (xdot) { xdot.setAttribute('cx', X); xdot.setAttribute('cy', Y(B.c[idx])); }
-      var tip = el('tip');
-      var chg = idx > 0 ? B.c[idx] / B.c[idx - 1] - 1 : null;
-      tip.innerHTML = '<b>' + B.d[idx] + '</b><br>收 ' + fmt(B.c[idx]) + ' <span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
-        '<br>高 ' + fmt(B.h[idx]) + ' 低 ' + fmt(B.l[idx]) +
-        '<br>ATR ' + fmt(F[idx].atr) + ' ｜ RSI ' + fmt(F[idx].rsi, 0) +
-        (hListed(idx) ? '<br>H ' + fmt(hPriceAt(idx)) + ' HKD · 折 ¥' + fmt(hPriceAt(idx) * S.pos.fx) +
-          '<br>AH 溢价 <b class="' + cls(premAt(idx)) + '">' + pct(premAt(idx)) + '</b>' : '') +
-        '<br><span style="color:' + (STATE_COLOR[F[idx].state] || '#999') + '">● ' + F[idx].state + '</span>';
-      tip.style.opacity = 1;
-      var tx = x + 14; if (tx > r.width - 170) tx = x - 165;
-      tip.style.left = Math.max(4, tx) + 'px';
-      tip.style.top = Math.max(4, e.clientY - r.top - 40) + 'px';
+      var near = Math.abs((e.clientX - r.left) - dotX) < 26;
+      drag = {
+        mode: near ? 'scrub' : 'pan',
+        x0: e.clientX, start0: VIEW.start, end0: VIEW.end,
+        anchor: i, moved: false
+      };
+      if (near) { MEAS = { anchor: i, cur: i }; S.idx = i; }
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) { }
+      e.preventDefault();
     };
-    wrap.onmouseleave = function () {
+
+    wrap.onpointermove = function (e) {
+      if (!drag) { hover(e); return; }
+      drag.moved = true;
+      if (drag.mode === 'pan') {
+        var per = (SC.i1 - SC.i0) / Math.max(1, SC.cw);
+        var d = Math.round((drag.x0 - e.clientX) * per);
+        VIEW.start = drag.start0 + d;
+        VIEW.end = drag.end0 + d;
+        clampView();
+        if (!_raf) _raf = requestAnimationFrame(function () {
+          _raf = null;
+          renderChart(true);
+          paintCursor();
+        });
+      } else {
+        var i = idxAt(e.clientX);
+        S.idx = i; MEAS.cur = i;
+        paintCursor();
+        scheduleDecision();
+      }
+    };
+
+    function endDrag(e) {
+      if (!drag) return;
+      var wasScrub = drag.mode === 'scrub';
+      drag = null;
+      try { wrap.releasePointerCapture(e.pointerId); } catch (err) { }
+      if (wasScrub) { renderHeader(); renderDecision(); renderDayStats(); }
+    }
+    wrap.onpointerup = endDrag;
+    wrap.onpointercancel = endDrag;
+
+    wrap.ondblclick = function () { MEAS = null; renderChart(); };
+    wrap.onpointerleave = function (e) {
+      if (drag) return;
       var tip = el('tip'); if (tip) tip.style.opacity = 0;
-      var xh = el('xh'); if (xh) { xh.setAttribute('x1', chartX(S.idx)); xh.setAttribute('x2', chartX(S.idx)); }
     };
   }
 
-  function chartX(idx) {
-    var wrap = el('chartWrap'); if (!wrap) return 0;
-    var padL = 6, padR = 58, i0 = rangeStart(), n = N - i0;
-    return padL + (idx - i0) / Math.max(1, n - 1) * (wrap.clientWidth - padL - padR);
+  var _dt = null;
+  function scheduleDecision() {
+    if (_dt) return;
+    _dt = setTimeout(function () {
+      _dt = null;
+      renderHeader();
+      renderDayStats();
+      renderDecision();
+    }, 80);
   }
+
+  function hover(e) {
+    var wrap = el('chartWrap'), tip = el('tip');
+    if (!SC || !tip) return;
+    var idx = idxAt(e.clientX);
+    var r = wrap.getBoundingClientRect();
+    var chg = idx > 0 ? B.c[idx] / B.c[idx - 1] - 1 : null;
+    tip.innerHTML = '<b>' + B.d[idx] + '</b><br>收 ' + fmt(B.c[idx]) + ' <span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
+      '<br>高 ' + fmt(B.h[idx]) + ' 低 ' + fmt(B.l[idx]) +
+      '<br>ATR ' + fmt(F[idx].atr) + ' ｜ RSI ' + fmt(F[idx].rsi, 0) +
+      (hListed(idx) ? '<br>H ' + fmt(hPriceAt(idx)) + ' HKD · 折 ¥' + fmt(hPriceAt(idx) * S.pos.fx) +
+        '<br>AH 溢价 <b class="' + cls(premAt(idx)) + '">' + pct(premAt(idx)) + '</b>' : '') +
+      '<br><span style="color:' + (STATE_COLOR[F[idx].state] || '#999') + '">● ' + F[idx].state + '</span>';
+    tip.style.opacity = 1;
+    var tx = e.clientX - r.left + 14;
+    if (tx > r.width - 180) tx = e.clientX - r.left - 170;
+    tip.style.left = Math.max(4, tx) + 'px';
+    tip.style.top = Math.max(4, e.clientY - r.top - 40) + 'px';
+  }
+
 
   /* ================= 渲染：头部 ================= */
   function renderHeader() {
@@ -954,7 +1063,7 @@ details[open] summary:before{content:"▾ "}
     h.push('</div>');
     h.push('<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">');
     if (H.d.length) h.push('<label class="note" style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="chkH"' + (S.showH ? ' checked' : '') + '> <span style="color:#22d3ee">●</span> 叠加 H 股（折人民币）</label>');
-    h.push('<span class="note">拖动滑块回放</span></div></div>');    h.push('<div id="chartWrap"></div>');
+    h.push('<span class="note">拖动平移 · 拖白点测区间 · 双击复位</span></div></div>');    h.push('<div id="chartWrap"></div>');
     h.push('<div style="display:flex;gap:12px;align-items:center;margin-top:10px">');
     h.push('<input id="scrub" class="rng" type="range" min="0" max="' + (N - 1) + '" value="' + S.idx + '">');
     h.push('<button class="btn sm ghost" id="btnLatest">最新</button></div>');
@@ -977,18 +1086,23 @@ details[open] summary:before{content:"▾ "}
       var b = e.target.closest('button'); if (!b) return;
       S.range = b.getAttribute('data-r');
       Array.prototype.forEach.call(seg.children, function (c) { c.classList.toggle('on', c === b); });
+      setRange(S.range);
       renderChart();
     };
     var sc = el('scrub');
     if (sc) sc.oninput = function () {
-      S.idx = +sc.value; renderHeader(); renderDecision(); renderDayStats();
-      var xh = el('xh'), xdot = el('xdot');
-      if (xh) { var X = chartX(S.idx); xh.setAttribute('x1', X); xh.setAttribute('x2', X); }
-      if (xdot) { xdot.setAttribute('cx', chartX(S.idx)); xdot.setAttribute('cy', yOfClose(S.idx)); }
-      if (S.tab !== 'market') return;
+      S.idx = +sc.value;
+      if (S.idx < VIEW.start || S.idx >= VIEW.end) {
+        var span = VIEW.end - VIEW.start;
+        VIEW.end = Math.min(N, S.idx + Math.round(span * 0.2));
+        VIEW.start = Math.max(0, VIEW.end - span);
+        renderChart(true);
+      }
+      paintCursor();
+      scheduleDecision();
     };
     var bl = el('btnLatest');
-    if (bl) bl.onclick = function () { S.idx = N - 1; renderAll(); };
+    if (bl) bl.onclick = function () { S.idx = N - 1; setRange(S.range); renderAll(); };
   }
 
   function yOfClose(idx) {
@@ -1358,7 +1472,7 @@ details[open] summary:before{content:"▾ "}
     switchTab(b.getAttribute('data-tab'));
   };
   window.addEventListener('resize', function () {
-    if (S.tab === 'market') renderChart();
+    if (S.tab === 'market') { renderChart(true); paintCursor(); }
   });
   window.addEventListener('keydown', function (e) {
     if (e.key === 'ArrowLeft' && S.tab === 'market') { S.idx = Math.max(0, S.idx - 1); renderHeader(); renderDecision(); renderDayStats(); }
@@ -1377,7 +1491,13 @@ details[open] summary:before{content:"▾ "}
   setInterval(function () { if (!document.hidden && S.tab === 'news') loadNewsLive(); }, 3600000);
 
   // 暴露给外部自检
-  window.__ANKER__ = { parity: S.parity, idx: function () { return S.idx; }, decide: function (i) { return decide(i || S.idx); } };
+  window.__ANKER__ = {
+    parity: S.parity,
+    idx: function () { return S.idx; },
+    decide: function (i) { return decide(i || S.idx); },
+    chart: function () { return { view: JSON.parse(JSON.stringify(VIEW)), sc: SC, meas: MEAS }; },
+    demoMeasure: function (a, b) { MEAS = { anchor: a, cur: b }; S.idx = b; renderChart(true); paintCursor(); }
+  };
 
   /* 自检：在地址后加 ?selftest 打开，结果写入隐藏节点 pre#selftest，供无头浏览器断言 */
   if (location.search.indexOf('selftest') >= 0) {
@@ -1422,6 +1542,13 @@ details[open] summary:before{content:"▾ "}
     ok('A 股不足时自动切到 H', d6.primary.legs.some(function (l) { return l.market === 'H'; }), legsText(d6.primary.legs));
     S.pos.lots[0].shares = sharesA0;
 
+    ok('区间测量可渲染', (function () {
+      MEAS = { anchor: N - 40, cur: N - 1 }; renderChart(true); paintCursor();
+      var l = el('measLayer'), t = el('mTxt2');
+      var okk = !!(l && l.style.display === '' && t && t.textContent.indexOf('%') > 0);
+      MEAS = null; renderChart(true);
+      return okk;
+    })(), '');
     ok('新闻快照已内嵌', NEWS_EMB.length >= 10, NEWS_EMB.length + ' 条');
     ok('新闻面板可渲染', (function () { try { renderNews(); return true; } catch (e) { return false; } })(), '');
     ok('不重复渲染报错', true, 'tabs=' + document.querySelectorAll('.pane').length);
