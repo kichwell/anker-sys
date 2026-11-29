@@ -157,7 +157,6 @@ details[open] summary:before{content:"▾ "}
   <nav class="tabs" id="tabs">
     <button data-tab="decision" class="active">决策</button>
     <button data-tab="market">行情</button>
-    <button data-tab="position">持仓</button>
     <button data-tab="rules">规则</button>
     <button data-tab="research">研究</button>
     <button data-tab="news">新闻</button>
@@ -166,7 +165,6 @@ details[open] summary:before{content:"▾ "}
 
   <div class="pane active" id="pane-decision"></div>
   <div class="pane" id="pane-market"></div>
-  <div class="pane" id="pane-position"></div>
   <div class="pane" id="pane-rules"></div>
   <div class="pane" id="pane-research"></div>
   <div class="pane" id="pane-news"></div>
@@ -217,7 +215,6 @@ details[open] summary:before{content:"▾ "}
       } catch (e) { LIVE.ok = false; LIVE.err = e.message; }
       renderHeader();
       renderDecision();
-      if (S.tab === 'position') renderPosition();
       if (S.tab === 'market') renderDayStats();
     };
     document.head.appendChild(s);
@@ -1255,6 +1252,10 @@ details[open] summary:before{content:"▾ "}
     }[s] || '';
   }
 
+  function field(label, id, val, type, ro) {
+    return '<div class="field"><label class="f">' + label + '</label><input id="' + id + '" type="' + type + '" value="' + val + '"' + (ro ? ' readonly style="opacity:.55"' : '') + '></div>';
+  }
+
   function kv(lab, val, sub, klass) {
     return '<div class="kv"><span class="lab">' + lab + '</span><span class="val ' + (klass || '') + '">' + val + '</span><span class="sub">' + sub + '</span></div>';
   }
@@ -1269,6 +1270,7 @@ details[open] summary:before{content:"▾ "}
   function renderMarket() {
     var mk = S.market;
     var h = [];
+    h.push(positionCardHTML());
     h.push('<div class="card"><h2>' + (mk === 'A' ? '安克创新 A 股 300866' : '安克创新 H 股 00668.HK') + ' <span class="tag">' + (mk === 'A' ? '前复权' : 'HKD') + '</span></h2>');
     h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px">');
     h.push('<div class="seg" id="rangeSeg">');
@@ -1331,6 +1333,67 @@ details[open] summary:before{content:"▾ "}
     if (ic) ic.onclick = closeIntraday;
     var ov = el('intraOverlay');
     if (ov) ov.onclick = function (e) { if (e.target === ov) closeIntraday(); };
+
+    bindPositionEditor();
+  }
+
+  /* ---------- 持仓摘要（并入行情页） ---------- */
+  function positionCardHTML() {
+    var v = valuate(S.idx);
+    var total = v.equity || 1;
+    var sw = Math.max(0, Math.min(100, v.wStock * 100));
+    var confirmed = S.pos._meta && S.pos._meta.status === 'CONFIRMED';
+    var h = [];
+    h.push('<div class="card"><h2>持仓 <span class="tag">' + (confirmed ? '已确认' : '待确认') + '</span></h2>');
+    h.push('<div class="grid g4">');
+    h.push(kv('持仓市值', money(v.stock), 'A ' + money(v.vA) + ' ｜ H ' + money(v.vH), ''));
+    h.push(kv('总权益', money(v.equity), '现金 ' + money(v.cash), ''));
+    h.push(kv('浮动盈亏', money(v.pnl), pct(v.cost ? v.pnl / v.cost : null), cls(v.pnl)));
+    h.push(kv('股票 / 现金', pctp(v.wStock, 0) + ' / ' + pctp(v.wCash, 0), '政策 85% / 15%', (v.wStock || 0) > 0.87 ? 'amber' : ''));
+    h.push('</div>');
+    h.push('<div class="bar" style="margin-top:14px;height:9px;background:#1c2534">' +
+      '<i style="width:' + sw.toFixed(1) + '%;background:linear-gradient(90deg,#4da3ff,#2f6bd8)"></i></div>');
+    h.push('<div class="hint">股票 ' + pctp(v.wStock) + '（目标 85%）｜ 现金 ' + pctp(v.wCash) + '（目标 15%）' +
+      (v.wCash < S.rules.buckets.cash - S.rules.rebalance.band_pct ? ' ｜ <span class="amber">现金不足，需减仓</span>' : '') + '</div>');
+
+    h.push('<details style="margin-top:12px"><summary>编辑持仓</summary>');
+    h.push('<div class="grid g3" style="margin-top:12px">');
+    h.push(field('A 股股数', 'inA_shares', S.pos.lots[0].shares, 'number'));
+    h.push(field('A 股成本（元）', 'inA_cost', S.pos.lots[0].cost, 'number'));
+    h.push(field('A 股现价', 'inA_price', B.c[S.idx], 'number', true));
+    h.push(field('H 股股数', 'inH_shares', S.pos.lots[1].shares, 'number'));
+    h.push(field('H 股成本（HKD）', 'inH_cost', S.pos.lots[1].cost, 'number'));
+    h.push(field('H 股现价（HKD）', 'inH_price', S.pos.h_price, 'number'));
+    h.push(field('汇率 HKD/CNY', 'inFx', S.pos.fx, 'number'));
+    h.push(field('现金（CNY）', 'inCash', S.pos.cash, 'number'));
+    h.push(field('建仓日（启用移动止损）', 'inOpened', S.pos.opened || '', 'date'));
+    h.push('</div>');
+    h.push('<div class="row" style="margin-top:8px"><button class="btn pri" id="btnSavePos">保存并重算</button>' +
+      '<span class="note" id="posMsg"></span></div>');
+    h.push('<div class="note" style="margin-top:8px">A 股现价来自行情（只读）；H 股现价默认取 00668.HK 收盘，手动填写会覆盖最新一天。</div>');
+    h.push('</details></div>');
+    return h.join('');
+  }
+
+  function bindPositionEditor() {
+    var b = el('btnSavePos');
+    if (!b) return;
+    b.onclick = function () {
+      S.pos.lots[0].shares = +el('inA_shares').value || 0;
+      S.pos.lots[0].cost = +el('inA_cost').value || 0;
+      S.pos.lots[1].shares = +el('inH_shares').value || 0;
+      S.pos.lots[1].cost = +el('inH_cost').value || 0;
+      S.pos.h_price = +el('inH_price').value || 0;
+      S.pos.fx = +el('inFx').value || 0.8526;
+      S.pos.cash = +el('inCash').value || 0;
+      S.pos.opened = el('inOpened').value || null;
+      S.pos._meta = S.pos._meta || {};
+      S.pos._meta.status = 'CONFIRMED';
+      save();
+      renderHeader();
+      renderDecision();
+      renderMarket();
+    };
   }
 
   function renderDayStats() {
@@ -1356,96 +1419,6 @@ details[open] summary:before{content:"▾ "}
     }
     h.push('</div>');
     box.innerHTML = h.join('');
-  }
-
-  /* ================= 渲染：持仓 ================= */
-  function renderPosition() {
-    var h = [];
-    h.push('<div class="card"><h2>持仓录入 <span class="tag">本地保存</span></h2>');
-    h.push('<div class="grid g3">');
-    h.push(field('A 股股数', 'inA_shares', S.pos.lots[0].shares, 'number'));
-    h.push(field('A 股成本（元）', 'inA_cost', S.pos.lots[0].cost, 'number'));
-    h.push(field('A 股现价', 'inA_price', B.c[S.idx], 'number', true));
-    h.push(field('H 股股数', 'inH_shares', S.pos.lots[1].shares, 'number'));
-    h.push(field('H 股成本（HKD）', 'inH_cost', S.pos.lots[1].cost, 'number'));
-    h.push(field('H 股现价（HKD）', 'inH_price', S.pos.h_price, 'number'));
-    h.push(field('汇率 HKD/CNY', 'inFx', S.pos.fx, 'number'));
-    h.push(field('现金（CNY）', 'inCash', S.pos.cash, 'number'));
-    h.push(field('建仓日（启用移动止损）', 'inOpened', S.pos.opened || '', 'date'));
-    h.push('</div>');
-    h.push('<div class="row" style="margin-top:6px"><button class="btn pri" id="btnSavePos">保存并重算</button><button class="btn ghost" id="btnResetPos">恢复默认</button>');
-    h.push('<span class="note" id="posMsg"></span></div>');
-    h.push('<div class="note" style="margin-top:10px">A 股现价取自行情数据（只读）。H 股现价默认取 00668.HK 收盘价，手动填写会覆盖「最新一天」用于盘中决策；历史回放始终用真实收盘。港股行情：' + (H.d.length ? H.d[0] + ' 起 ' + H.d.length + ' 根，最新 ' + fmt(H.c[H.c.length - 1]) + ' HKD' : '未接入') + '。</div>');
-    h.push('</div>');
-    h.push('<div class="card"><h2>估值与盈亏</h2><div id="posCalc"></div></div>');
-    h.push('<div class="card"><h2>AH 关系与卖哪一边</h2><div id="ahBox"></div></div>');
-    el('pane-position').innerHTML = h.join('');
-    renderPosCalc();
-
-    el('btnSavePos').onclick = function () {
-      S.pos.lots[0].shares = +el('inA_shares').value || 0;
-      S.pos.lots[0].cost = +el('inA_cost').value || 0;
-      S.pos.lots[1].shares = +el('inH_shares').value || 0;
-      S.pos.lots[1].cost = +el('inH_cost').value || 0;
-      S.pos.h_price = +el('inH_price').value || 0;
-      S.pos.fx = +el('inFx').value || 0.92;
-      S.pos.cash = +el('inCash').value || 0;
-      S.pos.opened = el('inOpened').value || null;
-      S.pos._meta.status = 'CONFIRMED';
-      save();
-      el('posMsg').textContent = '已保存 · 所有页面已重算';
-      el('posMsg').className = 'note up';
-      renderAll();
-    };
-    el('btnResetPos').onclick = function () {
-      S.pos = clone(P_DEF); save(); renderAll();
-    };
-  }
-
-  function field(label, id, val, type, ro) {
-    return '<div class="field"><label class="f">' + label + '</label><input id="' + id + '" type="' + type + '" value="' + val + '"' + (ro ? ' readonly style="opacity:.55"' : '') + '></div>';
-  }
-
-  function renderPosCalc() {
-    var v = valuate(S.idx), h = [];
-    h.push('<table><thead><tr><th>市场</th><th class="num">股数</th><th class="num">现价</th><th class="num">市值(CNY)</th><th class="num">成本(CNY)</th><th class="num">盈亏</th><th class="num">占比</th></tr></thead><tbody>');
-    h.push('<tr><td>A 股</td><td class="num">' + v.a.shares + '</td><td class="num">' + fmt(v.pA) + '</td><td class="num">' + yuan(v.vA) + '</td><td class="num">' + yuan(v.cA) + '</td><td class="num ' + cls(v.vA - v.cA) + '">' + yuan(v.vA - v.cA) + '</td><td class="num">' + pctp(v.equity ? v.vA / v.equity : 0) + '</td></tr>');
-    h.push('<tr><td>H 股</td><td class="num">' + v.h.shares + '</td><td class="num">' + fmt(v.pH) + ' HKD</td><td class="num">' + yuan(v.vH) + '</td><td class="num">' + yuan(v.cH) + '</td><td class="num ' + cls(v.vH - v.cH) + '">' + yuan(v.vH - v.cH) + '</td><td class="num">' + pctp(v.equity ? v.vH / v.equity : 0) + '</td></tr>');
-    h.push('<tr><td>现金</td><td class="num">—</td><td class="num">—</td><td class="num">' + yuan(v.cash) + '</td><td class="num">—</td><td class="num">—</td><td class="num">' + pctp(v.wCash) + '</td></tr>');
-    h.push('</tbody></table>');
-    h.push('<div class="grid g4" style="margin-top:16px">');
-    h.push(kv('总权益', money(v.equity), '股票 ' + money(v.stock), ''));
-    h.push(kv('浮动盈亏', money(v.pnl), pct(v.gain), cls(v.pnl)));
-    h.push(kv('成本均价', fmt(v.cost / Math.max(1, v.a.shares + v.h.shares)) + '', '混合（含汇率）', ''));
-    h.push(kv('股票敞口', pctp(v.wStock), '政策 85%', (v.wStock || 0) > 0.87 ? 'amber' : ''));
-    h.push('</div>');
-    el('posCalc').innerHTML = h.join('');
-
-    var prem = v.prem, mk = pickSellMarket(v);
-    var ah = [];
-    ah.push('<div class="grid g3">');
-    ah.push(kv('AH 溢价', pct(prem), 'H 相对 A（CNY）', Math.abs(prem) > 0.005 ? 'amber' : ''));
-    ah.push(kv('H 折人民币', fmt(v.pH * v.fx), 'A 股 ' + fmt(v.pA), ''));
-    ah.push(kv('需卖出时选', '<span class="amber">' + (mk === 'A' ? 'A 股' : '港股通') + '</span>', mk === 'A' ? '更贵 / 流动性更好' : 'H 相对溢价', ''));
-    ah.push('</div>');
-    ah.push(ahStats(v));
-    h.push('<div class="note" style="margin-top:12px">A 与 H 是同一份公司敞口，卖哪边只影响成交成本和相对定价：<b>H 溢价就卖 H，H 折价就卖 A</b>。当前判定阈值 ±0.5%，单边一次最多卖该市场持仓的 50%。</div>');
-    el('ahBox').innerHTML = ah.join('');
-  }
-
-  function ahStats(v) {
-    if (!H.d.length) return '';
-    var ps = [], i;
-    for (i = 0; i < N; i++) if (hListed(i)) ps.push(hPriceAt(i) * S.pos.fx / B.c[i] - 1);
-    if (!ps.length) return '';
-    ps.sort(function (a, b) { return a - b; });
-    var med = ps[Math.floor(ps.length / 2)];
-    return '<div class="grid g4" style="margin-top:16px">' +
-      kv('AH 溢价中位', pct(med), '上市以来 ' + ps.length + ' 个交易日', '') +
-      kv('最高（H 最贵）', pct(ps[ps.length - 1]), '', '') +
-      kv('最低（H 最便宜）', pct(ps[0]), '', '') +
-      kv('当前分位', pctp(ps.filter(function (x) { return x <= v.prem; }).length / ps.length, 0), 'H 相对自身的贵贱', '') +
-      '</div>';
   }
 
   /* ================= 渲染：规则 ================= */
@@ -1683,7 +1656,7 @@ details[open] summary:before{content:"▾ "}
   }
 
   function renderAll() {
-    renderHeader(); renderDecision(); renderMarket(); renderPosition(); renderRules(); renderResearch(); renderNews(); renderJournal();
+    renderHeader(); renderDecision(); renderMarket(); renderRules(); renderResearch(); renderNews(); renderJournal();
     switchTab(S.tab);
   }
 
