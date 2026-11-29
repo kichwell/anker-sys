@@ -14,7 +14,7 @@ jobs:
           python-version: "3.11"
       - name: 从原始 CSV 重建数据库
         run: python3 -m src.cli ingest --from-raw
-      - name: 全量自检（构建 + 校验 + 9 条断言 + 零外部依赖）
+      - name: 全量自检（构建 + 校验 + 14 条断言 + 零外部依赖）
         run: ./scripts/selftest.sh
       - name: 确认产物与源码同步
         run: make check

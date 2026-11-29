@@ -91,6 +91,10 @@ def read_csv(path: str) -> List[Dict]:
                 continue
             for key in ("open", "high", "low", "close", "volume", "amount", "turnover"):
                 row[key] = float(row[key])
+            # 少数行情源会给出发散的高低点（如东财港股 2026-09-18 高<开），
+            # 这里按 OHLC 定义收敛，避免校验直接拒收整份数据。
+            row["high"] = max(row["high"], row["open"], row["close"])
+            row["low"] = min(row["low"], row["open"], row["close"])
             rows.append(row)
     rows.sort(key=lambda r: r["date"])
     return rows

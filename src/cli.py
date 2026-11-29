@@ -25,16 +25,20 @@ def cmd_ingest(args) -> int:
 
     pairs = []
     if args.from_raw or (not args.qfq and not args.raw):
-        pairs = [(os.path.join(raw_dir, "anker_300866_daily_qfq.csv"), "qfq"),
-                 (os.path.join(raw_dir, "anker_300866_daily_raw.csv"), "raw")]
+        pairs = [(os.path.join(raw_dir, "anker_300866_daily_qfq.csv"), "qfq", "300866"),
+                 (os.path.join(raw_dir, "anker_300866_daily_raw.csv"), "raw", "300866"),
+                 (os.path.join(raw_dir, "anker_00668_daily_hk.csv"), "hk", "00668")]
     else:
-        pairs = [(args.qfq, "qfq"), (args.raw, "raw")]
+        pairs = [(args.qfq, "qfq", "300866"), (args.raw, "raw", "300866")]
 
     ok = True
-    for path, adj in pairs:
+    for path, adj, code in pairs:
         if not path:
             continue
         if not os.path.exists(path):
+            if adj == "hk":
+                print("· 跳过港股（%s 不存在，可先跑 fetch）" % os.path.basename(path))
+                continue
             print("✗ 找不到 %s" % path)
             ok = False
             continue
@@ -51,8 +55,8 @@ def cmd_ingest(args) -> int:
             ok = False
         if not v["ok"]:
             continue
-        n = store.upsert_bars(con, rows, adj)
-        dst = os.path.join(raw_dir, "anker_300866_daily_%s.csv" % adj)
+        n = store.upsert_bars(con, rows, adj, code=code)
+        dst = path if args.from_raw else os.path.join(raw_dir, "anker_300866_daily_%s.csv" % adj)
         if os.path.abspath(path) != os.path.abspath(dst):
             shutil.copyfile(path, dst)
         print("  ✓ 写入 %d 条 → data/raw/%s" % (n, os.path.basename(dst)))

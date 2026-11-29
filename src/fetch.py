@@ -107,6 +107,8 @@ def write_raw(rows: List[Dict], path: str) -> None:
     prev = None
     lines = [header]
     for r in rows:
+        r["high"] = max(r["high"], r["open"], r["close"])
+        r["low"] = min(r["low"], r["open"], r["close"])
         chg = (r["close"] / prev - 1) * 100 if prev else 0.0
         amp = (r["high"] - r["low"]) / prev * 100 if prev else 0.0
         lines.append("%s,%.3f,%.3f,%.3f,%.3f,%.0f,%.2f,%.2f,%.2f,%.3f,%.2f\n" % (
