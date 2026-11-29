@@ -102,7 +102,7 @@ def cmd_research(args) -> int:
 
 
 def cmd_build(args) -> int:
-    builder.build(public=args.public, check=args.check)
+    builder.build(public=args.public, check=args.check, docs=args.docs)
     return 0
 
 
@@ -162,7 +162,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.set_defaults(func=cmd_research)
 
     p = sub.add_parser("build", help="生成单文件 HTML")
-    p.add_argument("--public", action="store_true", help="公开版（持仓清零）")
+    p.add_argument("--public", action="store_true", help="清零版（持仓脱敏）")
+    p.add_argument("--docs", action="store_true", help="生成 docs/index.html 发布版")
     p.add_argument("--check", action="store_true", help="只校验产物是否最新")
     p.set_defaults(func=cmd_build)
 

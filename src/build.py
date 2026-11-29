@@ -16,6 +16,7 @@ ROOT = store.ROOT
 PLATFORM = os.path.join(ROOT, "platform")
 OUT_PRIVATE = os.path.join(PLATFORM, "anker-platform.html")
 OUT_PUBLIC = os.path.join(PLATFORM, "anker-platform-public.html")
+DOCS = os.path.join(ROOT, "docs", "index.html")
 DATA_JSON = os.path.join(PLATFORM, "data.json")
 
 
@@ -44,7 +45,7 @@ def _public_position(position: Dict) -> Dict:
     return p
 
 
-def build(public: bool = False, check: bool = False) -> str:
+def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
     con = store.connect()
     bars = store.load_bars(con, adj="qfq")
     if not bars:
@@ -52,7 +53,7 @@ def build(public: bool = False, check: bool = False) -> str:
 
     rules = store.load_rules()
     position = store.load_position()
-    if public:
+    if public and not docs:
         position = _public_position(position)
 
     feat = features.compute(bars, rules)
@@ -104,7 +105,8 @@ def build(public: bool = False, check: bool = False) -> str:
     blob = blob.replace("</", "<\\/")
     html = tpl.replace("/*__DATA__*/", blob).replace("/*__APP__*/", app)
 
-    out = OUT_PUBLIC if public else OUT_PRIVATE
+    out = DOCS if docs else (OUT_PUBLIC if public else OUT_PRIVATE)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     if check:
         if not os.path.exists(out):
             print("✗ %s 不存在，需要 build" % os.path.relpath(out, ROOT))
@@ -123,7 +125,8 @@ def build(public: bool = False, check: bool = False) -> str:
         with open(DATA_JSON, "w", encoding="utf-8") as f:
             f.write(blob)
 
-    print("已生成 %s%s" % (os.path.relpath(out, ROOT), "（公开版）" if public else ""))
+    print("已生成 %s%s" % (os.path.relpath(out, ROOT),
+                           "（发布版，含真实持仓）" if docs else ("（清零版）" if public else "（私人版）")))
     print("  行情 %d 条 ｜ %s → %s" % (len(bars), bars[0]["date"], bars[-1]["date"]))
     print("  数据 %.0f KB ｜ 引擎 %.0f KB ｜ 合计 %.0f KB" % (
         len(blob) / 1024, len(app) / 1024, len(html) / 1024))

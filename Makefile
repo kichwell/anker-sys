@@ -3,11 +3,12 @@
 build:            ## 生成私人版 HTML（含真实持仓，勿上传）
 	python3 -m src.cli build
 
-pub:              ## 生成公开版并同步到 docs/index.html
-	python3 -m src.cli build --public
-	@mkdir -p docs
-	@cp platform/anker-platform-public.html docs/index.html
+pub:              ## 生成 docs/index.html（含真实持仓，用户已授权公开）
+	python3 -m src.cli build --docs
 	@echo "✓ docs/index.html 已更新"
+
+pub-safe:         ## 生成持仓清零的公开版（不想公开持仓时用这个）
+	python3 -m src.cli build --public
 
 test:             ## 数据校验 + 9 条浏览器断言 + 零外部依赖
 	./scripts/selftest.sh
@@ -15,8 +16,8 @@ test:             ## 数据校验 + 9 条浏览器断言 + 零外部依赖
 serve:            ## 本地起服务，手机同 WiFi 可访问
 	python3 -m src.cli serve --port 8765
 
-check:            ## 校验产物是否与源码同步
-	python3 -m src.cli build --public --check
+check:            ## 校验 docs/index.html 是否与源码同步
+	python3 -m src.cli build --docs --check
 
 ingest:           ## 从 data/raw/*.csv 重建数据库
 	python3 -m src.cli ingest --from-raw

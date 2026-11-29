@@ -8,9 +8,12 @@
 
 | 文件 | 含什么 | 能不能上传 |
 |---|---|---|
-| `platform/anker-platform.html` | 真实持仓（股数、成本、汇率） | **绝对不能** |
-| `platform/anker-platform-public.html` | 持仓清零，只有规则和历史行情 | 可以 |
-| `docs/index.html` | 同 public 版 | 可以 |
+| `platform/anker-platform.html` | 真实持仓（股数、成本、汇率） | **绝对不能**（本地用） |
+| `platform/anker-platform-public.html` | 持仓清零 | 可以 |
+| `docs/index.html` | **含真实持仓**，主人已明确授权公开 | 可以（按当前授权） |
+
+> 2026-11-30 主人确认：持仓可以公开。因此 `make pub` 直接生成含真实持仓的 `docs/index.html`。
+> 改主意时跑 `make pub-safe` 换回清零版即可。
 
 `config/position.json` 已被 `.gitignore` 忽略，`git push` 不会带上它。
 但**单文件 HTML 是自包含的**——你不能"只传代码不传数据"，所以在发布前必须先跑 `make pub`。

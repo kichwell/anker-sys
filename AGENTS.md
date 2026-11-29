@@ -25,7 +25,7 @@
 | 3 | 自检 **9 条全过**，`document.title` 为 `SELFTEST fails=0` | `./scripts/selftest.sh` |
 | 4 | 数据校验通过 | `python3 -m src.cli verify` |
 | 5 | `platform/anker-platform.html` 由构建生成，**不可手改** | `python3 -m src.cli build --check` |
-| 6 | 真实持仓不入库 | `git check-ignore config/position.json` 必须命中 |
+| 6 | `config/position.json` 不入库；`docs/index.html` 是主人明确授权公开的持仓快照 | `git check-ignore config/position.json` 必须命中 |
 
 **第 2 条是整套架构的支点**：Python 的 `src/features.py` 是指标的参考实现，构建时把它的状态/ATR/RSI 写进 `data.json` 的 `ref`；JS 在页面加载时用自己的实现重算并逐日比对。只改一边，页面右上角立刻变红。
 
@@ -118,7 +118,11 @@ make check        # 产物是否与源码同步
 ## 7. 隐私
 
 `anker-platform.html`（私人版）内嵌真实持仓，**不得上传公网**。
-要发布只能用 `anker-platform-public.html`（`make pub` 生成，股数与成本已清零）。
+
+`docs/index.html` 是**主人明确授权公开**的发布快照，含真实持仓（`make pub` 生成）。
+如果哪天不打算公开了，跑 `make pub-safe` 换成清零版，再提交一次。
+
+除主人明确授权外，任何 AI 不得把 `config/position.json` 提交进 git。
 
 ---
 
