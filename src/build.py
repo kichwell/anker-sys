@@ -51,6 +51,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
     if not bars:
         raise SystemExit("数据库为空，先跑 ingest")
 
+    hbars = store.load_bars(con, adj="hk", code="00668")
     rules = store.load_rules()
     position = store.load_position()
     if public and not docs:
@@ -76,8 +77,19 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "n": len(bars),
             "version": rules["_meta"]["version"],
             "public": public,
+            "h_code": "00668",
+            "h_start": hbars[0]["date"] if hbars else None,
+            "h_end": hbars[-1]["date"] if hbars else None,
         },
         "bars": _compact(bars),
+        "hbars": {
+            "d": [b["date"] for b in hbars],
+            "o": [round(b["open"], 3) for b in hbars],
+            "h": [round(b["high"], 3) for b in hbars],
+            "l": [round(b["low"], 3) for b in hbars],
+            "c": [round(b["close"], 3) for b in hbars],
+            "v": [int(b["volume"]) for b in hbars],
+        } if hbars else {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []},
         "ref": ref,
         "defaults": {"rules": rules, "position": position},
         "research": {
@@ -130,7 +142,8 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
     print("  行情 %d 条 ｜ %s → %s" % (len(bars), bars[0]["date"], bars[-1]["date"]))
     print("  数据 %.0f KB ｜ 引擎 %.0f KB ｜ 合计 %.0f KB" % (
         len(blob) / 1024, len(app) / 1024, len(html) / 1024))
-    print("  校验基准: %d 天状态 / ATR / RSI" % len(ref["state"]))
+    print("  校验基准: %d 天状态 / ATR / RSI ｜ 港股 %d 根 %s 起" % (
+        len(ref["state"]), len(hbars), hbars[0]["date"] if hbars else "—"))
     return out
 
 

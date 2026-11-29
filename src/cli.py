@@ -13,6 +13,7 @@ import sys
 from typing import List, Optional
 
 from . import build as builder
+from . import fetch as fetcher
 from . import features, research, store
 
 
@@ -101,6 +102,10 @@ def cmd_research(args) -> int:
     return 0
 
 
+def cmd_fetch(args) -> int:
+    return fetcher.main()
+
+
 def cmd_build(args) -> int:
     builder.build(public=args.public, check=args.check, docs=args.docs)
     return 0
@@ -160,6 +165,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("research", help="研究结论")
     p.set_defaults(func=cmd_research)
+
+    p = sub.add_parser("fetch", help="抓取港股行情与汇率")
+    p.set_defaults(func=cmd_fetch)
 
     p = sub.add_parser("build", help="生成单文件 HTML")
     p.add_argument("--public", action="store_true", help="清零版（持仓脱敏）")

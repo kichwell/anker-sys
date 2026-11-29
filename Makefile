@@ -1,4 +1,4 @@
-.PHONY: build pub test serve check clean ingest
+.PHONY: build pub pub-safe test serve check clean ingest fetch
 
 build:            ## 生成私人版 HTML（含真实持仓，勿上传）
 	python3 -m src.cli build
@@ -18,6 +18,9 @@ serve:            ## 本地起服务，手机同 WiFi 可访问
 
 check:            ## 校验 docs/index.html 是否与源码同步
 	python3 -m src.cli build --docs --check
+
+fetch:            ## 抓港股 00668 行情与汇率（联网）
+	python3 -m src.cli fetch
 
 ingest:           ## 从 data/raw/*.csv 重建数据库
 	python3 -m src.cli ingest --from-raw
