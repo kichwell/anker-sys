@@ -57,7 +57,7 @@ nav.tabs button.active{background:linear-gradient(180deg,#2a3d5c,#22304a);color:
 .kv .lab{font-size:11px;color:var(--tx3)}
 .kv .val{font-size:22px;font-weight:650;letter-spacing:-.4px}
 .kv .sub{font-size:11px;color:var(--tx3)}
-.up{color:var(--up)}.down{color:var(--down)}.amber{color:var(--amber)}.muted{color:var(--tx3)}
+.up{color:#ff5a68}.down{color:#2fd07a}.amber{color:var(--amber)}.muted{color:var(--tx3)}
 .state-badge{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:650;padding:7px 14px;border-radius:10px;border:1px solid}
 .s-趋势上行{background:rgba(47,208,122,.1);border-color:rgba(47,208,122,.35);color:#5fe39a}
 .s-趋势内回调{background:rgba(77,163,255,.1);border-color:rgba(77,163,255,.35);color:#7fbcff}
@@ -207,8 +207,17 @@ details[open] summary:before{content:"▾ "}
         if (typeof v_sz300866 === 'undefined') throw new Error('无返回');
         var fa = String(v_sz300866).split('~');
         LIVE.a = parseFloat(fa[3]);
-        LIVE.ts = (fa[30] || '').replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$2-$3 $4:$5:$6');
-        if (typeof v_hk00668 !== 'undefined') LIVE.h = parseFloat(String(v_hk00668).split('~')[3]);
+        LIVE.prevA = parseFloat(fa[4]);
+        var rawTs = (fa[30] || '').trim();
+        LIVE.ts = rawTs.length >= 14
+          ? rawTs.slice(0, 4) + '-' + rawTs.slice(4, 6) + '-' + rawTs.slice(6, 8) + ' ' +
+            rawTs.slice(8, 10) + ':' + rawTs.slice(10, 12) + ':' + rawTs.slice(12, 14)
+          : '';
+        if (typeof v_hk00668 !== 'undefined') {
+          var fh = String(v_hk00668).split('~');
+          LIVE.h = parseFloat(fh[3]);
+          LIVE.prevH = parseFloat(fh[4]);
+        }
         if (typeof v_whHKDCNY !== 'undefined') LIVE.fx = parseFloat(String(v_whHKDCNY).split('~')[3]);
         LIVE.ok = !!LIVE.a && !isNaN(LIVE.a);
         LIVE.at = Date.now();
@@ -216,7 +225,7 @@ details[open] summary:before{content:"▾ "}
       } catch (e) { LIVE.ok = false; LIVE.err = e.message; }
       renderHeader();
       renderDecision();
-      if (S.tab === 'market') renderDayStats();
+      if (S.tab === 'market') { refreshPosCard(); renderDayStats(); }
     };
     document.head.appendChild(s);
     setTimeout(function () {
@@ -1028,6 +1037,97 @@ details[open] summary:before{content:"▾ "}
     tip.style.top = Math.max(4, e.clientY - r.top - 40) + 'px';
   }
 
+  /* ---------- 今日分时（独立卡片，A/H 跟随市场切换） ---------- */
+  var INTRA_LIVE = {};
+
+  function loadIntradayBox() {
+    var mk = S.market;
+    var code = mk === 'A' ? 'sz300866' : 'hk00668';
+    var name = '_mi' + (++INTRA_SEQ);
+    var sc = document.createElement('script');
+    sc.src = 'https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=' + code + '&_var=' + name + '&_=' + Date.now();
+    sc.onload = function () {
+      try {
+        var r = window[name];
+        var node = r && r.data && r.data[code] && r.data[code].data;
+        if (!node || !node.data || !node.data.length) throw new Error('empty');
+        var isA = mk === 'A';
+        var pts = node.data.map(function (line) {
+          var p = line.trim().split(/\s+/);
+          var price = +p[1], vol = +p[2], amt = +p[3];
+          var avg = vol > 0 ? amt / (vol * (isA ? 100 : 1)) : price;
+          return { t: p[0].slice(0, 2) + ':' + p[0].slice(2), c: price, avg: avg };
+        });
+        INTRA_LIVE[mk] = {
+          pre: isA ? LIVE.prevA : LIVE.prevH,
+          pts: pts,
+          date: (node.date || '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'),
+          ts: pts[pts.length - 1].t
+        };
+      } catch (e) {
+        INTRA_LIVE[mk] = { pre: null, pts: [], err: true };
+      }
+      if (S.market === mk) renderIntradayBox();
+    };
+    sc.onerror = function () { INTRA_LIVE[mk] = { pre: null, pts: [], err: true }; if (S.market === mk) renderIntradayBox(); };
+    document.head.appendChild(sc);
+    setTimeout(function () {
+      if (!INTRA_LIVE[mk]) { INTRA_LIVE[mk] = { pre: null, pts: [], err: true }; if (S.market === mk) renderIntradayBox(); }
+    }, 8000);
+  }
+
+  function renderIntradayBox() {
+    var box = el('intraBox');
+    if (!box) return;
+    var d = INTRA_LIVE[S.market];
+    if (!d) { box.innerHTML = '<div class="note">加载中…</div>'; return; }
+    if (d.err || !d.pts || !d.pts.length) {
+      box.innerHTML = '<div class="note">暂时取不到分时数据（接口不可用或休市）。</div>';
+      return;
+    }
+    var pts = d.pts, pre = d.pre || pts[0].c, last = pts[pts.length - 1].c;
+    var chg = last / pre - 1, up = chg >= 0;
+    var col = up ? '#ff5a68' : '#2fd07a';
+    var W = 1080, HGT = 240, padL = 8, padR = 58, padT = 14, padB = 26;
+    var cw = W - padL - padR, ch = HGT - padT - padB;
+    var dev = 0;
+    pts.forEach(function (p) { dev = Math.max(dev, Math.abs(p.c - pre), Math.abs(p.avg - pre)); });
+    dev = dev * 1.12 || pre * 0.01;
+    var hi = pre + dev, lo = pre - dev;
+    var SLOTS = S.market === 'A' ? 241 : 331;
+    function X(k) { return padL + k / (SLOTS - 1) * cw; }
+    function Y(v) { return padT + (hi - v) / (hi - lo) * ch; }
+    var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
+    [hi, pre, lo].forEach(function (v, i) {
+      s.push('<line x1="' + padL + '" y1="' + Y(v).toFixed(1) + '" x2="' + (padL + cw) + '" y2="' + Y(v).toFixed(1) + '" stroke="' + (i === 1 ? '#3a4a63' : '#1a2231') + '" stroke-dasharray="' + (i === 1 ? '4 4' : '0') + '"/>');
+      s.push('<text x="' + (padL + cw + 8) + '" y="' + (Y(v) + 4).toFixed(1) + '" fill="#5f6b80" font-size="10">' + v.toFixed(2) + '</text>');
+    });
+    var area = '', line = '';
+    pts.forEach(function (p, k) {
+      line += (k ? 'L' : 'M') + X(k).toFixed(1) + ',' + Y(p.c).toFixed(1);
+    });
+    area = line + 'L' + X(pts.length - 1).toFixed(1) + ',' + Y(pre).toFixed(1) + 'L' + X(0).toFixed(1) + ',' + Y(pre).toFixed(1) + 'Z';
+    s.push('<path d="' + area + '" fill="' + col + '" opacity=".08"/>');
+    s.push('<path d="' + line + '" fill="none" stroke="' + col + '" stroke-width="1.6"/>');
+    var avg = '';
+    pts.forEach(function (p, k) { avg += (k ? 'L' : 'M') + X(k).toFixed(1) + ',' + Y(p.avg).toFixed(1); });
+    s.push('<path d="' + avg + '" fill="none" stroke="#ffb020" stroke-width="1.1" opacity=".9"/>');
+    var ticks = S.market === 'A' ? [[0, '09:30'], [120, '11:30/13:00'], [240, '15:00']]
+      : [[0, '09:30'], [150, '12:00/13:00'], [330, '16:00']];
+    ticks.forEach(function (x) {
+      s.push('<text x="' + X(x[0]).toFixed(1) + '" y="' + (HGT - 8) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + x[1] + '</text>');
+    });
+    s.push('</svg>');
+    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:10px;margin-bottom:10px">' +
+      '<div style="display:flex;gap:18px;align-items:baseline;flex-wrap:wrap">' +
+        '<span style="font-size:20px;font-weight:700" class="' + cls(chg) + '">' + fmt(last) + '</span>' +
+        '<span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
+        '<span class="note">昨收 ' + fmt(pre) + ' ｜ 更新 ' + d.ts + '</span>' +
+      '</div>' +
+      '<span class="note">' + d.date + ' ｜ 现价 <span style="color:#ffb020">黄线=均价</span></span>' +
+      '</div>' + s.join('');
+  }
+
   /* ---------- 估值分位（独立于股价窗口） ---------- */
   function quantile(sorted, q) {
     if (!sorted.length) return null;
@@ -1359,7 +1459,8 @@ details[open] summary:before{content:"▾ "}
   function renderMarket() {
     var mk = S.market;
     var h = [];
-    h.push(positionCardHTML());
+    h.push('<div id="posCard">' + positionCardHTML() + '</div>');
+    h.push('<div class="card"><h2>今日分时 <span class="tag">' + (mk === 'A' ? 'A 股' : '港股 00668') + ' · 分钟线</span></h2><div id="intraBox"></div></div>');
     h.push('<div class="card"><h2>' + (mk === 'A' ? '安克创新 A 股 300866' : '安克创新 H 股 00668.HK') + ' <span class="tag">' + (mk === 'A' ? '前复权' : 'HKD') + '</span></h2>');
     h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px">');
     h.push('<div class="seg" id="tfSeg">');
@@ -1396,6 +1497,8 @@ details[open] summary:before{content:"▾ "}
     renderChart();
     renderDayStats();
     renderValuation();
+    loadIntradayBox();
+    renderIntradayBox();
 
     var seg = el('tfSeg');
     if (seg) seg.onclick = function (e) {
@@ -1415,6 +1518,7 @@ details[open] summary:before{content:"▾ "}
       S.market = b.getAttribute('data-m');
       setRange();
       MEAS = null;
+      if (!INTRA_LIVE[S.market]) loadIntradayBox();
       renderMarket();
     };
 
@@ -1481,6 +1585,13 @@ details[open] summary:before{content:"▾ "}
     h.push('<div class="note" style="margin-top:8px">A 股现价来自行情（只读）；H 股现价默认取 00668.HK 收盘，手动填写会覆盖最新一天。</div>');
     h.push('</details></div>');
     return h.join('');
+  }
+
+  function refreshPosCard() {
+    var box = el('posCard');
+    if (!box) return;
+    box.innerHTML = positionCardHTML();
+    bindPositionEditor();
   }
 
   function bindPositionEditor() {
@@ -1909,6 +2020,7 @@ details[open] summary:before{content:"▾ "}
   setInterval(tickClock, 1000);
   loadLive();
   setInterval(function () { if (!document.hidden) loadLive(); }, 60000);
+  setInterval(function () { if (!document.hidden && S.tab === 'market') loadIntradayBox(); }, 60000);
   setInterval(function () { if (!document.hidden && S.tab === 'news') loadNewsLive(); }, 3600000);
 
   // 暴露给外部自检
