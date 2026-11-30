@@ -958,7 +958,9 @@
     return sorted[lo] + (sorted[hi] - sorted[lo]) * (p - lo);
   }
 
-  function miniSVG(pts, unit, digits) {
+  var MINI_GEO = {};
+
+  function miniSVG(pts, unit, digits, idx) {
     if (!pts.length) return '<div class="note">无数据</div>';
     var vals = pts.map(function (p) { return p.v; });
     var sorted = vals.slice().sort(function (a, b) { return a - b; });
@@ -971,6 +973,7 @@
     var cw = W - padL - padR, ch = HGT - padT - padB;
     function X(k) { return padL + k / Math.max(1, pts.length - 1) * cw; }
     function Y(v) { return padT + (hi - v) / (hi - lo) * ch; }
+    MINI_GEO[idx] = { W: W, HGT: HGT, padL: padL, padT: padT, cw: cw, ch: ch, lo: lo, hi: hi, n: pts.length };
     var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
     s.push('<rect x="' + padL + '" y="' + Y(p70) + '" width="' + cw + '" height="' + (Y(p30) - Y(p70)) + '" fill="rgba(77,163,255,.06)"/>');
     [[p30, '30分位', 13], [p70, '70分位', -5]].forEach(function (q) {
@@ -989,6 +992,42 @@
     return s.join('');
   }
 
+  function bindMini(idx, pts, unit, digits) {
+    var wrap = el('mw' + idx);
+    if (!wrap || !pts.length) return;
+    var g = MINI_GEO[idx];
+    if (!g) return;
+    var vals = pts.map(function (p) { return p.v; }).sort(function (a, b) { return a - b; });
+    var tip = el('mtip' + idx), cross = el('mcross' + idx), dot = el('mdot' + idx);
+
+    function move(e) {
+      var r = wrap.getBoundingClientRect();
+      var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      var xv = ratio * g.W;
+      var k = Math.round((xv - g.padL) / Math.max(1, g.cw) * (g.n - 1));
+      k = Math.max(0, Math.min(g.n - 1, k));
+      var p = pts[k];
+      var xPct = (g.padL + k / Math.max(1, g.n - 1) * g.cw) / g.W * 100;
+      var yPct = (g.padT + (g.hi - p.v) / (g.hi - g.lo) * g.ch) / g.HGT * 100;
+      cross.style.left = xPct + '%'; cross.style.opacity = 1;
+      dot.style.left = xPct + '%'; dot.style.top = yPct + '%'; dot.style.opacity = 1;
+      var rank = vals.filter(function (x) { return x <= p.v; }).length / vals.length;
+      tip.innerHTML = '<b>' + p.d + '</b><br>' + p.v.toFixed(digits) + unit + ' ｜ 分位 <b>' + (rank * 100).toFixed(0) + '%</b>';
+      tip.style.left = Math.max(8, Math.min(92, xPct)) + '%';
+      tip.style.top = yPct + '%';
+      tip.style.opacity = 1;
+    }
+    function leave() {
+      tip.style.opacity = 0; cross.style.opacity = 0; dot.style.opacity = 0;
+    }
+    wrap.addEventListener('mousemove', move);
+    wrap.addEventListener('mouseleave', leave);
+    wrap.addEventListener('touchmove', function (e) {
+      if (e.touches && e.touches[0]) { e.preventDefault(); move(e.touches[0]); }
+    }, { passive: false });
+    wrap.addEventListener('touchend', leave);
+  }
+
   function valCard(idx, title, tag, note, pts, unit, digits) {
     if (!pts.length) return '<div class="card"><h2>' + title + '</h2><div class="note">暂无数据</div></div>';
     var sorted = pts.map(function (p) { return p.v; }).sort(function (a, b) { return a - b; });
@@ -1003,7 +1042,12 @@
         kv('30 分位', p30.toFixed(digits) + unit, '', '') +
         kv('70 分位', p70.toFixed(digits) + unit, '', '') +
       '</div>' +
-      '<div id="mini' + idx + '">' + miniSVG(pts, unit, digits) + '</div></div>';
+      '<div class="mini-wrap" id="mw' + idx + '">' +
+        miniSVG(pts, unit, digits, idx) +
+        '<div class="mini-cross" id="mcross' + idx + '"></div>' +
+        '<div class="mini-dot" id="mdot' + idx + '"></div>' +
+        '<div class="mini-tip" id="mtip' + idx + '"></div>' +
+      '</div></div>';
   }
 
   function renderValuation() {
@@ -1020,6 +1064,9 @@
       valCard(0, 'AH 溢价', 'H 折人民币 ÷ A − 1', '负值=H 更便宜', ah, '%', 1) +
       valCard(1, 'PE (TTM)', '股价 ÷ 每股收益', '滚动市盈率', pe, 'x', 1) +
       valCard(2, 'PS (TTM)', '市值 ÷ 营业收入', '滚动市销率', ps, '', 2);
+    bindMini(0, ah, '%', 1);
+    bindMini(1, pe, 'x', 1);
+    bindMini(2, ps, '', 2);
   }
 
   /* ---------- 双击：当天分时 ---------- */
@@ -1147,6 +1194,45 @@
   }
 
   /* ================= 渲染：头部 ================= */
+  /* ---------- 数据新鲜度：查仓库最近一次自动提交 ---------- */
+  var FRESH = { at: null, err: false, loading: true };
+
+  function loadFreshness() {
+    fetch('https://api.github.com/repos/kichwell/anker-sys/commits?per_page=10')
+      .then(function (r) { return r.json(); })
+      .then(function (list) {
+        if (!Array.isArray(list) || !list.length) throw new Error('empty');
+        var bot = null;
+        for (var i = 0; i < list.length; i++) {
+          if (/^auto:/.test((list[i].commit && list[i].commit.message) || '')) { bot = list[i]; break; }
+        }
+        var c = bot || list[0];
+        FRESH.isBot = !!bot;
+        FRESH.at = new Date(c.commit.committer.date);
+        FRESH.loading = false;
+        renderFreshness();
+      })
+      .catch(function () { FRESH.err = true; FRESH.loading = false; renderFreshness(); });
+  }
+
+  function renderFreshness() {
+    var node = el('freshness');
+    if (!node) return;
+    var head = '数据截至 ' + B.d[N - 1];
+    if (FRESH.loading) { node.textContent = head + ' · 检查更新中…'; return; }
+    if (FRESH.err || !FRESH.at) { node.innerHTML = head + ' · <span class="amber">自动更新状态未知</span>'; return; }
+    var hrs = (Date.now() - FRESH.at.getTime()) / 36e5;
+    var rel = hrs < 1 ? Math.max(1, Math.round(hrs * 60)) + ' 分钟前'
+      : hrs < 48 ? Math.round(hrs) + ' 小时前'
+        : Math.round(hrs / 24) + ' 天前';
+    var stale = FRESH.isBot && hrs > 30, bad = FRESH.isBot && hrs > 78;
+    node.innerHTML = head + ' · ' + (FRESH.isBot ? '自动更新 ' : '最近提交 ') +
+      '<b class="' + (bad ? 'down' : stale ? 'amber' : '') + '">' + rel + '</b>' +
+      (bad ? ' <span class="down">（已超 3 天，任务可能挂了）</span>'
+        : stale ? ' <span class="amber">（超过 1 天）</span>'
+          : FRESH.isBot ? '' : ' <span class="muted">（非自动任务）</span>');
+  }
+
   function renderHeader() {
     var st;
     if (S.idx !== N - 1) st = { c: 'amber', t: '回放 ' + B.d[S.idx] };
@@ -1879,6 +1965,7 @@
   renderAll();
   tickClock();
   setInterval(tickClock, 1000);
+  loadFreshness();
   loadLive();
   setInterval(function () { if (!document.hidden) loadLive(); }, 60000);
   setInterval(function () { if (!document.hidden && S.tab === 'market') loadIntradayBox(); }, 20000);
