@@ -946,7 +946,8 @@
         '<span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
         '<span class="note">昨收 ' + fmt(pre) + ' ｜ 更新 ' + d.ts + '</span>' +
       '</div>' +
-      '<span class="note">' + d.date + (d.date === todayStr() ? '' : ' · 上一交易日') + ' ｜ <span style="color:#ffb020">黄线=均价</span></span>' +
+      '<span class="note">' + (d.date === todayStr() ? '<span class="live-dot"></span>实时 · ' : '') +
+        d.date + (d.date === todayStr() ? '' : ' · 上一交易日') + ' ｜ <span style="color:#ffb020">黄线=均价</span></span>' +
       '</div>' + s.join('');
   }
 
@@ -1288,7 +1289,11 @@
     var mk = S.market;
     var h = [];
     h.push('<div id="posCard">' + positionCardHTML() + '</div>');
-    h.push('<div class="card"><h2>今日分时 <span class="tag">' + (mk === 'A' ? 'A 股' : '港股 00668') + ' · 分钟线</span></h2><div id="intraBox"></div></div>');
+    h.push('<div class="card"><h2>今日分时 <span class="tag">分钟线</span></h2>');
+    h.push('<div class="seg" id="intraSeg" style="margin-bottom:12px">');
+    h.push('<button data-m="A" class="' + (mk === 'A' ? 'on' : '') + '">A 股</button>');
+    h.push('<button data-m="H" class="' + (mk === 'H' ? 'on' : '') + '">港股 00668</button>');
+    h.push('</div><div id="intraBox"></div></div>');
     h.push('<div class="card"><h2>' + (mk === 'A' ? '安克创新 A 股 300866' : '安克创新 H 股 00668.HK') + ' <span class="tag">' + (mk === 'A' ? '前复权' : 'HKD') + '</span></h2>');
     h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px">');
     h.push('<div class="seg" id="tfSeg">');
@@ -1343,11 +1348,12 @@
     var mseg = el('mktSeg');
     if (mseg) mseg.onclick = function (e) {
       var b = e.target.closest('button'); if (!b) return;
-      S.market = b.getAttribute('data-m');
-      setRange();
-      MEAS = null;
-      if (!INTRA_LIVE[S.market]) loadIntradayBox();
-      renderMarket();
+      setMarket(b.getAttribute('data-m'));
+    };
+    var iseg = el('intraSeg');
+    if (iseg) iseg.onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      setMarket(b.getAttribute('data-m'));
     };
 
     var bl = el('btnLatest');
@@ -1421,6 +1427,14 @@
     if (!box) return;
     box.innerHTML = positionCardHTML();
     bindPositionEditor();
+  }
+
+  function setMarket(m) {
+    if (S.market === m) return;
+    S.market = m;
+    setRange();
+    MEAS = null;
+    renderMarket();
   }
 
   function bindPositionEditor() {
@@ -1867,7 +1881,10 @@
   setInterval(tickClock, 1000);
   loadLive();
   setInterval(function () { if (!document.hidden) loadLive(); }, 60000);
-  setInterval(function () { if (!document.hidden && S.tab === 'market') loadIntradayBox(); }, 60000);
+  setInterval(function () { if (!document.hidden && S.tab === 'market') loadIntradayBox(); }, 20000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && S.tab === 'market') { loadLive(); loadIntradayBox(); }
+  });
   setInterval(function () { if (!document.hidden && S.tab === 'news') loadNewsLive(); }, 3600000);
 
   // 暴露给外部自检
