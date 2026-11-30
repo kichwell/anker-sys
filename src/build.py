@@ -8,9 +8,9 @@
 """
 import json
 import os
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-from . import features, research, store
+from . import features, news as newser, research, store
 
 ROOT = store.ROOT
 PLATFORM = os.path.join(ROOT, "platform")
@@ -52,6 +52,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
         raise SystemExit("数据库为空，先跑 ingest")
 
     hbars = store.load_bars(con, adj="hk", code="00668")
+    ibars = store.load_bars(con, adj="idx", code="399006")
     rules = store.load_rules()
     # docs 一律用"已授权公开"的快照，保证本机与 CI 构建字节一致；
     # 其他产物用本地 position.json（不存在时同样回退）。
@@ -64,7 +65,21 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
     if public and not docs:
         position = _public_position(position)
 
-    feat = features.compute(bars, rules)
+    # 先按输出精度圆整，使 Python 参考特征与 JS 读取的压缩行情完全同源（避免边界浮点/四舍五入差异）
+    compact_bars = _compact(bars)
+    bars_for_feat = [
+        {
+            "date": compact_bars["d"][i],
+            "open": compact_bars["o"][i],
+            "high": compact_bars["h"][i],
+            "low": compact_bars["l"][i],
+            "close": compact_bars["c"][i],
+            "volume": compact_bars["v"][i],
+            "turnover": compact_bars["t"][i],
+        }
+        for i in range(len(bars))
+    ]
+    feat = features.compute(bars_for_feat, rules)
     states = rules["state"]["states"]
     idx = {s: i for i, s in enumerate(states)}
     ref = {
@@ -75,6 +90,16 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
 
     fin = store.load_finance(con)
     val = store.load_valuation(con)
+    events = store.load_events(con)
+    # 按 A 股交易日对齐创业板指收盘价，缺失则前向填充（保证长度与 bars 一致，零额外复杂度）
+    idx_map = {b["date"]: b["close"] for b in ibars}
+    idx_aligned: List[Optional[float]] = []
+    last_idx = None
+    for b in bars:
+        if b["date"] in idx_map:
+            last_idx = idx_map[b["date"]]
+        idx_aligned.append(last_idx)
+
     news_path = os.path.join(ROOT, "data", "news.json")
     news = {"fetched_at": None, "items": []}
     if os.path.exists(news_path):
@@ -83,6 +108,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
 
     eps = research.swing_episodes(feat, min_gain=0.20, reversal=0.12, after=40)
     rp = research.ladder_replay(feat, rules, horizon=60)
+    regime_stats = research.regime_forward(feat, idx_aligned, rules, horizon=20)
     payload = {
         "meta": {
             "code": "300866",
@@ -95,8 +121,10 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "h_code": "00668",
             "h_start": hbars[0]["date"] if hbars else None,
             "h_end": hbars[-1]["date"] if hbars else None,
+            "idx_code": "399006",
+            "idx_name": rules.get("benchmark", {}).get("name", "创业板指"),
         },
-        "bars": _compact(bars),
+        "bars": compact_bars,
         "hbars": {
             "d": [b["date"] for b in hbars],
             "o": [round(b["open"], 3) for b in hbars],
@@ -105,6 +133,11 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "c": [round(b["close"], 3) for b in hbars],
             "v": [int(b["volume"]) for b in hbars],
         } if hbars else {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []},
+        "idx": {
+            "code": "399006",
+            "c": [round(x, 2) if x is not None else None for x in idx_aligned],
+        },
+        "events": events,
         "ref": ref,
         "fin": [{"d": f["date"], "q": f["qdate"], "l": f["label"], "rev": f["revenue"], "np": f["netprofit"],
                  "yr": f["yoy_rev"], "yn": f["yoy_np"], "gm": f["gross_margin"], "roe": f["roe"],
@@ -115,7 +148,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "ps": [round(v["ps"], 3) if v["ps"] else None for v in val],
         },
         "news": news,
-        "defaults": {"rules": rules, "position": position},
+        "defaults": {"rules": rules, "position": position, "newsTags": newser.TAG_RULES},
         "research": {
             "stateForward": research.state_forward(feat, horizon=20),
             "episodes": eps,
@@ -129,6 +162,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             },
             "replay": {k: v for k, v in rp.items() if k != "trades"},
             "replayTrades": rp.get("trades", [])[-12:],
+            "regimeStats": regime_stats,
         },
     }
 

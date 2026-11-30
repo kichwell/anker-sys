@@ -27,7 +27,8 @@ def cmd_ingest(args) -> int:
     if args.from_raw or (not args.qfq and not args.raw):
         pairs = [(os.path.join(raw_dir, "anker_300866_daily_qfq.csv"), "qfq", "300866"),
                  (os.path.join(raw_dir, "anker_300866_daily_raw.csv"), "raw", "300866"),
-                 (os.path.join(raw_dir, "anker_00668_daily_hk.csv"), "hk", "00668")]
+                 (os.path.join(raw_dir, "anker_00668_daily_hk.csv"), "hk", "00668"),
+                 (os.path.join(raw_dir, "cyb_399006_daily.csv"), "idx", "399006")]
     else:
         pairs = [(args.qfq, "qfq", "300866"), (args.raw, "raw", "300866")]
 
@@ -36,8 +37,8 @@ def cmd_ingest(args) -> int:
         if not path:
             continue
         if not os.path.exists(path):
-            if adj == "hk":
-                print("· 跳过港股（%s 不存在，可先跑 fetch）" % os.path.basename(path))
+            if adj in ("hk", "idx"):
+                print("· 跳过%s（%s 不存在，可先跑 fetch）" % ("港股" if adj == "hk" else "创业板指", os.path.basename(path)))
                 continue
             print("✗ 找不到 %s" % path)
             ok = False
@@ -71,6 +72,12 @@ def cmd_ingest(args) -> int:
         vrows = store.read_valuation_csv(val_csv)
         if vrows:
             print("[valuation] %d 条" % store.upsert_valuation(con, vrows))
+
+    ev_csv = os.path.join(store.ROOT, "data", "events.csv")
+    if (args.from_raw or not args.qfq) and os.path.exists(ev_csv):
+        erows = store.read_events_csv(ev_csv)
+        if erows:
+            print("[events] %d 条" % store.upsert_events(con, erows))
 
     return 0 if ok else 1
 

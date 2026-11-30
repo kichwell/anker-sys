@@ -302,6 +302,32 @@ def load_events(con: sqlite3.Connection) -> List[Dict]:
     return [dict(r) for r in cur.fetchall()]
 
 
+def read_events_csv(path: str) -> List[Dict]:
+    rows: List[Dict] = []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for raw in csv.DictReader(f):
+            d = (raw.get("日期") or "").strip()
+            t = (raw.get("标题") or "").strip()
+            if not d or not t:
+                continue
+            rows.append({
+                "date": d,
+                "kind": (raw.get("类型") or "事件").strip(),
+                "title": t,
+                "note": (raw.get("备注") or "").strip(),
+            })
+    return rows
+
+
+def upsert_events(con: sqlite3.Connection, rows: List[Dict]) -> int:
+    con.executemany(
+        "INSERT OR REPLACE INTO events (date,kind,title,note) VALUES (?,?,?,?)",
+        [(r["date"], r.get("kind", "事件"), r["title"], r.get("note", "")) for r in rows],
+    )
+    con.commit()
+    return len(rows)
+
+
 def load_snapshots(con: sqlite3.Connection) -> List[Dict]:
     cur = con.execute("SELECT date,equity,cash FROM snapshots ORDER BY date")
     return [dict(r) for r in cur.fetchall()]

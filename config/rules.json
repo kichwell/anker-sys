@@ -1,10 +1,11 @@
 {
   "_meta": {
     "name": "安克创新 A+H 单票交易契约",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "frozen_at": "2026-11-30",
     "principle": "规则先定版，再看数据。改参数必须升版本号并写明原因，禁止回测后偷偷调参。",
     "changelog": [
+      "1.2.0 (2026-11-30): 新增市场环境/量能顺势滤网（regime，创业板指 399006 趋势+短期急涨+放量缓冲）以区分结构性再平衡与牛市放量；补全 40 日时间止损与事件静默期联动；新增阶梯已执行周期状态与季度真实净值锚点；修正规则硬编码与版本升级丢持仓问题。",
       "1.1.0 (2026-11-30): 仓位结构由 50/35/15 改为 30/55/15；持仓拆为 A 股 + 港股通两个市场；新增 AH 溢价与卖哪一边的执行规则。总股票敞口不变（仍为 85%），改变的是'多少仓位会被规则强制卖出'。",
       "1.0.2 (2026-11-30): 回退硬止损到固定 8%。",
       "1.0.0 (2026-11-30): 初版。"
@@ -20,7 +21,13 @@
 
   "markets": {
     "A": { "name": "A股", "code": "300866", "currency": "CNY", "lot": 100 },
-    "H": { "name": "港股通", "code": "H-ANKER", "currency": "HKD", "lot": 100 }
+    "H": { "name": "港股通", "code": "00668", "currency": "HKD", "lot": 100 }
+  },
+
+  "benchmark": {
+    "_doc": "市场环境参照：创业板指（399006），用于 40 日时间止损与牛市顺势滤网。",
+    "code": "399006",
+    "name": "创业板指"
   },
 
   "buckets": {
@@ -60,15 +67,36 @@
     "time_stop": {
       "days": 40,
       "condition": "未创波段新高 且 跑输创业板指",
-      "action": "减半"
+      "action": "减半",
+      "fraction": 0.5
     }
   },
 
   "execution": {
     "_doc": "A 和 H 是同一份敞口，卖哪边只看'哪边更贵 + 哪边更便宜'。",
     "ah_premium_tolerance": 0.005,
+    "ah_tilt_threshold": 0.05,
+    "ah_tilt_shift": 0.30,
+    "ah_weight_min": 0.15,
+    "ah_weight_max": 0.85,
+    "default_max_sell_fraction": 0.50,
     "fee": { "A": 0.0010, "H": 0.0016 },
     "prefer_liquid_on_tie": "A"
+  },
+
+  "regime": {
+    "_doc": "牛市/大盘急涨与个股放量顺势滤网：区分结构性再平衡与牛市主升浪，不屏蔽硬止损/移动止损，只对再平衡与阶梯止盈提供顺势缓冲。",
+    "index_code": "399006",
+    "index_ma_days": 20,
+    "index_surge_days": 5,
+    "index_surge_pct": 0.05,
+    "vol_ma_days": 20,
+    "stock_vol_ratio_min": 1.5,
+    "rebalance_defer_enabled": true,
+    "rebalance_max_cash_gap": 0.25,
+    "rebalance_defer_days": 5,
+    "ladder_bull_boost": 0.05,
+    "bull_trail_floor": 0.10
   },
 
   "entry": {

@@ -8,8 +8,9 @@ echo "== 1/4 构建 =="
 python3 -m src.cli build >/dev/null
 echo "ok"
 
-echo "== 2/4 数据校验 =="
+echo "== 2/4 数据校验与单元测试 =="
 python3 -m src.cli verify | tail -2
+python3 -m unittest discover -s tests -v | tail -5
 
 echo "== 3/4 零外部依赖 =="
 if grep -qE '<script[^>]+src="https?://|<link[^>]+href="https?://|url\(https?://' platform/anker-platform.html; then

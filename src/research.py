@@ -188,3 +188,58 @@ def ladder_replay(bars: List[Dict], cfg: Dict, horizon: int = 60) -> Dict:
         "ladder_min": min(lad), "hold_min": min(hold),
         "trades": trades,
     }
+
+
+def regime_forward(bars: List[Dict], idx_closes: List[Optional[float]], cfg: Dict,
+                   horizon: int = 20) -> Dict:
+    """检验'大盘急涨 + 个股放量'历史样本的真实后市表现，用于回答牛市放量时该卖还是该等。"""
+    rg = cfg.get("regime") or {}
+    surge_days = int(rg.get("index_surge_days", 5))
+    surge_pct = float(rg.get("index_surge_pct", 0.05))
+    vol_days = int(rg.get("vol_ma_days", 20))
+    vol_ratio_min = float(rg.get("stock_vol_ratio_min", 1.5))
+
+    if not bars or len(idx_closes) != len(bars):
+        return {"n": 0}
+    vols = [b["volume"] for b in bars]
+    events = []
+    start = max(vol_days, surge_days)
+    for i in range(start, len(bars) - horizon):
+        ic0, ic1 = idx_closes[i - surge_days], idx_closes[i]
+        if not ic0 or not ic1:
+            continue
+        idx_ret = ic1 / ic0 - 1
+        avg_v = sum(vols[i - vol_days:i]) / vol_days
+        vr = vols[i] / avg_v if avg_v > 0 else 0
+        chg = bars[i]["close"] / bars[i - 1]["close"] - 1
+        if idx_ret >= surge_pct and vr >= vol_ratio_min and chg > 0:
+            r5 = bars[i + 5]["close"] / bars[i]["close"] - 1 if i + 5 < len(bars) else None
+            r10 = bars[i + 10]["close"] / bars[i]["close"] - 1 if i + 10 < len(bars) else None
+            r20 = bars[i + horizon]["close"] / bars[i]["close"] - 1
+            mdd10 = min(bars[j]["low"] / bars[i]["close"] - 1 for j in range(i + 1, min(i + 11, len(bars))))
+            events.append({
+                "date": bars[i]["date"],
+                "state": bars[i].get("state", ""),
+                "idx_ret": idx_ret,
+                "vol_ratio": vr,
+                "chg": chg,
+                "r5": r5,
+                "r10": r10,
+                "r20": r20,
+                "mdd10": mdd10,
+            })
+    if not events:
+        return {"n": 0, "events": []}
+    r5s = [e["r5"] for e in events if e["r5"] is not None]
+    r20s = [e["r20"] for e in events]
+    mdds = [e["mdd10"] for e in events]
+    return {
+        "n": len(events),
+        "r5_mean": statistics.mean(r5s) if r5s else 0,
+        "r5_win": (sum(1 for x in r5s if x > 0) / len(r5s)) if r5s else 0,
+        "r20_mean": statistics.mean(r20s),
+        "r20_median": statistics.median(r20s),
+        "r20_win": sum(1 for x in r20s if x > 0) / len(r20s),
+        "mdd10_mean": statistics.mean(mdds),
+        "events": events[-8:],
+    }
