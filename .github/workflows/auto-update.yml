@@ -28,6 +28,9 @@ jobs:
       - name: 抓行情与汇率
         run: python3 -m src.cli fetch || echo "fetch 失败，保留旧数据"
 
+      - name: 抓财报
+        run: python3 -m src.finance || echo "finance 失败，保留旧数据"
+
       - name: 抓新闻与公告
         run: python3 -m src.cli news || echo "news 失败，保留旧快照"
 

@@ -46,7 +46,7 @@
       } catch (e) { LIVE.ok = false; LIVE.err = e.message; }
       renderHeader();
       renderDecision();
-      if (S.tab === 'market') { refreshPosCard(); renderDayStats(); }
+      if (S.tab === 'market') { refreshPosCard(); renderDayStats(); renderIntradayBox(); }
     };
     document.head.appendChild(s);
     setTimeout(function () {
@@ -906,7 +906,8 @@
       box.innerHTML = '<div class="note">暂时取不到分时数据（接口不可用或休市）。</div>';
       return;
     }
-    var pts = d.pts, pre = d.pre || pts[0].c, last = pts[pts.length - 1].c;
+    var livePre = S.market === 'A' ? LIVE.prevA : LIVE.prevH;
+    var pts = d.pts, pre = livePre || d.pre || pts[0].c, last = pts[pts.length - 1].c;
     var chg = last / pre - 1, up = chg >= 0;
     var col = up ? '#ff5a68' : '#2fd07a';
     var W = 1080, HGT = 240, padL = 8, padR = 58, padT = 14, padB = 26;
@@ -945,7 +946,7 @@
         '<span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
         '<span class="note">昨收 ' + fmt(pre) + ' ｜ 更新 ' + d.ts + '</span>' +
       '</div>' +
-      '<span class="note">' + d.date + ' ｜ 现价 <span style="color:#ffb020">黄线=均价</span></span>' +
+      '<span class="note">' + d.date + (d.date === todayStr() ? '' : ' · 上一交易日') + ' ｜ <span style="color:#ffb020">黄线=均价</span></span>' +
       '</div>' + s.join('');
   }
 
@@ -1185,11 +1186,17 @@
     h.push('<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px">');
     h.push('<span class="state-badge s-' + f.state + '">● ' + f.state + '</span>');
     h.push('<span class="note" style="max-width:620px">' + stateNote(f.state) + '</span></div>');
+    // 价格实时，均线/ATR 用收盘值；距离与回撤按实时价重算，避免自相矛盾
+    var isLive = S.idx === N - 1 && LIVE.ok;
+    var px = v.pA;
+    var d20 = f.ma20 ? px / f.ma20 - 1 : null;
+    var d60 = f.hi60 ? px / f.hi60 - 1 : null;
+    var dma60 = f.ma60 ? px / f.ma60 - 1 : null;
     h.push('<div class="grid g4">');
-    h.push(kv('收盘价', fmt(v.pA), 'A 股', ''));
-    h.push(kv('20 日线 / 60 日线', fmt(f.ma20) + ' / ' + fmt(f.ma60), '距20日 ' + pct(f.dist20), (f.dist20 || 0) > 0.12 ? 'amber' : ''));
-    h.push(kv('ATR / 日波动', fmt(f.atr) + ' / ' + pctp(f.atrPct), 'RSI ' + fmt(f.rsi, 0), ''));
-    h.push(kv('60 日回撤', pct(f.dd60), '高点 ' + fmt(f.hi60), (f.dd60 || 0) < -0.15 ? 'down' : ''));
+    h.push(kv(isLive ? '现价' : '收盘价', fmt(px), isLive ? '实时 ' + LIVE.ts.slice(11) : 'A 股', ''));
+    h.push(kv('20 日线 / 60 日线', fmt(f.ma20) + ' / ' + fmt(f.ma60), '距20日 ' + pct(d20) + ' ｜ 距60日 ' + pct(dma60), (d20 || 0) > 0.12 ? 'amber' : ''));
+    h.push(kv('ATR / 日波动', fmt(f.atr) + ' / ' + pctp(f.atrPct), 'RSI ' + fmt(f.rsi, 0) + '（基于收盘）', ''));
+    h.push(kv('距 60 日高点', pct(d60), '高点 ' + fmt(f.hi60), (d60 || 0) < -0.15 ? 'down' : ''));
     h.push('</div></div>');
 
     h.push('<div class="card"><h2>今日唯一允许动作</h2>');
@@ -1356,7 +1363,8 @@
 
   /* ---------- 持仓摘要（并入行情页） ---------- */
   function positionCardHTML() {
-    var v = valuate(S.idx);
+    // 持仓是"今天"的事实，不随图表回放到历史日期
+    var v = valuate(N - 1);
     var lotA = S.pos.lots[0], lotH = S.pos.lots[1];
     var pnlA = v.vA - v.cA, pnlH = v.vH - v.cH;
     var pctA = v.cA ? pnlA / v.cA : null, pctH = v.cH ? pnlH / v.cH : null;
@@ -1419,13 +1427,19 @@
     var b = el('btnSavePos');
     if (!b) return;
     b.onclick = function () {
-      S.pos.lots[0].shares = +el('inA_shares').value || 0;
-      S.pos.lots[0].cost = +el('inA_cost').value || 0;
-      S.pos.lots[1].shares = +el('inH_shares').value || 0;
-      S.pos.lots[1].cost = +el('inH_cost').value || 0;
+      var aSh = +el('inA_shares').value, aC = +el('inA_cost').value;
+      var hSh = +el('inH_shares').value, hC = +el('inH_cost').value;
+      var fx = +el('inFx').value, cash = +el('inCash').value;
+      var msg = el('posMsg');
+      if (!(fx > 0) || fx > 3) { if (msg) { msg.textContent = '汇率须在 0–3 之间'; msg.className = 'note down'; } return; }
+      if (aSh < 0 || hSh < 0 || aC < 0 || hC < 0 || cash < 0) { if (msg) { msg.textContent = '股数/成本/现金不能为负'; msg.className = 'note down'; } return; }
+      S.pos.lots[0].shares = aSh || 0;
+      S.pos.lots[0].cost = aC || 0;
+      S.pos.lots[1].shares = hSh || 0;
+      S.pos.lots[1].cost = hC || 0;
       S.pos.h_price = +el('inH_price').value || 0;
-      S.pos.fx = +el('inFx').value || 0.8526;
-      S.pos.cash = +el('inCash').value || 0;
+      S.pos.fx = fx;
+      S.pos.cash = cash || 0;
       S.pos.opened = el('inOpened').value || null;
       S.pos._meta = S.pos._meta || {};
       S.pos._meta.status = 'CONFIRMED';
@@ -1446,7 +1460,18 @@
     }
     var prev = srcAt(i - 1);
     var chg = prev ? b.c / prev.c - 1 : null;
-    var h = ['<div class="grid g4">'];
+    var h = [];
+    if (S.idx === N - 1 && LIVE.ok && LIVE.ts.slice(0, 10) > B.d[N - 1]) {
+      var lp = S.market === 'A' ? LIVE.a : LIVE.h;
+      var lpre = S.market === 'A' ? LIVE.prevA : LIVE.prevH;
+      if (lp) {
+        var lchg = lpre ? lp / lpre - 1 : null;
+        h.push('<div class="okbox" style="margin-bottom:12px">今日实时 <b>' + fmt(lp) + '</b> ' +
+          '<span class="' + cls(lchg) + '">' + pct(lchg, 2) + '</span> ｜ 更新 ' + LIVE.ts.slice(11) +
+          ' ｜ 该日 K 线待收盘后写入</div>');
+      }
+    }
+    h.push('<div class="grid g4">');
     h.push(kv('开盘 / 最高', fmt(b.o) + ' / ' + fmt(b.h), '', ''));
     h.push(kv('最低 / 收盘', fmt(b.l) + ' / ' + fmt(b.c), pct(chg, 2), cls(chg)));
     h.push(kv('成交量', (b.v / 1e4).toFixed(2) + ' 万手', S.market === 'A' ? '换手 ' + B.t[i].toFixed(2) + '%' : '港股', ''));
@@ -1828,6 +1853,7 @@
     if (S.tab === 'market') { renderChart(true); paintCursor(); }
   });
   window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeIntraday();
     if (e.key === 'ArrowLeft' && S.tab === 'market') { S.idx = Math.max(0, S.idx - 1); renderHeader(); renderDecision(); renderDayStats(); }
     if (e.key === 'ArrowRight' && S.tab === 'market') { S.idx = Math.min(N - 1, S.idx + 1); renderHeader(); renderDecision(); renderDayStats(); }
   });

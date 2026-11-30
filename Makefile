@@ -21,6 +21,7 @@ check:            ## 校验 docs/index.html 是否与源码同步
 
 update:           ## 一条命令：抓 A/H 行情 + 汇率 + 新闻 + 重建（收盘后跑）
 	python3 -m src.cli fetch
+	python3 -m src.finance
 	python3 -m src.cli news
 	python3 -m src.cli build
 	python3 -m src.cli build --docs
