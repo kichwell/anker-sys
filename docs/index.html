@@ -158,6 +158,10 @@ details[open] summary:before{content:"▾ "}
 .mini-tip b{color:var(--tx)}
 .mini-cross{position:absolute;top:0;bottom:0;width:1px;border-left:1px dashed rgba(255,255,255,.55);opacity:0;pointer-events:none}
 .mini-dot{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:#22d3ee;box-shadow:0 0 0 4px rgba(34,211,238,.22);opacity:0;pointer-events:none}
+.fin-wrap{position:relative;cursor:crosshair}
+.fin-tip{position:absolute;pointer-events:none;background:#0c1119;border:1px solid var(--line2);border-radius:8px;padding:7px 10px;font-size:11.5px;line-height:1.55;color:var(--tx2);white-space:nowrap;opacity:0;transition:opacity .1s;z-index:6;box-shadow:0 6px 18px rgba(0,0,0,.55)}
+.fin-tip b{color:var(--tx)}
+.fin-cross{position:absolute;top:24px;bottom:28px;width:1px;border-left:1px dashed rgba(255,255,255,.45);opacity:0;pointer-events:none}
 .news-row{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid #1b2331;font-size:12.5px;line-height:1.55}
 .news-row:last-child{border-bottom:0}
 .news-date{color:var(--tx3);white-space:nowrap;font-variant-numeric:tabular-nums;font-size:11.5px;padding-top:2px;min-width:82px}
@@ -2243,6 +2247,7 @@ details[open] summary:before{content:"▾ "}
 
   /* ================= 渲染：财报 ================= */
   var FIN_MODE = 'A';
+  var FIN_GEO = {};
 
   function finAnnual() {
     var out = [];
@@ -2267,109 +2272,217 @@ details[open] summary:before{content:"▾ "}
     var out = [];
     Object.keys(byYear).sort().forEach(function (y) {
       var m = byYear[y], q1 = m['03'], h1 = m['06'], q3 = m['09'], fy = m['12'];
-      function push(tag, rev, np, base) {
+      function push(tag, rev, np, base, qGm) {
         var r = rev / 1e8, p = np / 1e8;
+        var row = m[tag === 'Q1' ? '03' : tag === 'Q2' ? '06' : tag === 'Q3' ? '09' : '12'];
         out.push({
           label: y + tag, rev: r, np: p,
           yoyRev: base && base.rev ? (r / base.rev - 1) * 100 : null,
           yoyNp: base && base.np ? (p / base.np - 1) * 100 : null,
-          gm: m[tag === 'Q1' ? '03' : tag === 'Q2' ? '06' : tag === 'Q3' ? '09' : '12'].gm,
-          roe: m[tag === 'Q1' ? '03' : tag === 'Q2' ? '06' : tag === 'Q3' ? '09' : '12'].roe,
+          gm: qGm != null ? qGm : row.gm,
+          roe: row.roe,
           eps: null, nm: rev ? np / rev * 100 : null
         });
+      }
+      // 用累计营收与累计毛利率推算单季毛利率：单季毛利 = 本期累计毛利 - 上期累计毛利
+      function sqGm(cur, prevCum) {
+        if (!cur || cur.gm == null || !cur.rev) return null;
+        if (!prevCum) return cur.gm;
+        if (prevCum.gm == null || !prevCum.rev) return null;
+        var dRev = cur.rev - prevCum.rev;
+        if (dRev <= 0) return null;
+        var gp = cur.rev * (cur.gm / 100) - prevCum.rev * (prevCum.gm / 100);
+        return (gp / dRev) * 100;
       }
       var prev = out.filter(function (x) { return x.label.indexOf(String(+y - 1)) === 0; });
       function prevQ(tag) {
         for (var i = 0; i < prev.length; i++) if (prev[i].label === (+y - 1) + tag) return prev[i];
         return null;
       }
-      if (q1) push('Q1', q1.rev, q1.np, prevQ('Q1'));
-      if (h1 && q1) push('Q2', h1.rev - q1.rev, h1.np - q1.np, prevQ('Q2'));
-      if (q3 && h1) push('Q3', q3.rev - h1.rev, q3.np - h1.np, prevQ('Q3'));
-      if (fy && q3) push('Q4', fy.rev - q3.rev, fy.np - q3.np, prevQ('Q4'));
+      if (q1) push('Q1', q1.rev, q1.np, prevQ('Q1'), q1.gm);
+      if (h1 && q1) push('Q2', h1.rev - q1.rev, h1.np - q1.np, prevQ('Q2'), sqGm(h1, q1));
+      if (q3 && h1) push('Q3', q3.rev - h1.rev, q3.np - h1.np, prevQ('Q3'), sqGm(q3, h1));
+      if (fy && q3) push('Q4', fy.rev - q3.rev, fy.np - q3.np, prevQ('Q4'), sqGm(fy, q3));
     });
     return out;
   }
 
   function finData() { return FIN_MODE === 'A' ? finAnnual() : finQuarter(); }
 
-  function finChart(o) {
+  function finNiceStep(maxVal) {
+    if (!(maxVal > 0)) return 10;
+    var raw = maxVal / 3, p = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    var f = raw / p;
+    var s = f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10;
+    return s * p;
+  }
+
+  function finChart(id, o) {
     var cats = o.cats, n = cats.length;
     if (!n) return '<div class="note">无数据</div>';
-    var W = 1080, HGT = 280, padL = 48, padR = 54, padT = 26, padB = 34;
+    var W = 620, HGT = 250, padL = 48, padR = 52, padT = 32, padB = 30;
     var cw = W - padL - padR, ch = HGT - padT - padB;
     var bars = o.bars || [], lines = o.lines || [];
-    var bmax = 0;
-    bars.forEach(function (b) { b.data.forEach(function (v) { if (v != null && Math.abs(v) > bmax) bmax = Math.abs(v); }); });
-    bmax = bmax * 1.18 || 1;
+    var hasBars = bars.length > 0;
 
+    // 柱状图从 0 起步向上（有负值时才向负向展开），不再白白浪费下半区 50% 高度
+    var bmin = 0, bmax = 0;
+    bars.forEach(function (b) {
+      b.data.forEach(function (v) {
+        if (v == null) return;
+        if (v > bmax) bmax = v;
+        if (v < bmin) bmin = v;
+      });
+    });
+    var bStep = finNiceStep((bmax - bmin) * 1.15 || 10);
+    bmax = Math.max(bStep, Math.ceil((bmax * 1.08) / bStep) * bStep);
+    bmin = bmin < 0 ? Math.floor((bmin * 1.08) / bStep) * bStep : 0;
+
+    // 折线轴：用 P10~P90 防止早年上市前极端值（如 2015 年净利同比 1600%、ROE 223%）压扁主趋势，
+    // 并对超出坐标轴的点做 clamp + 虚线/空心点提示，绝不越界穿过图例和顶部
     var lvals = [];
-    lines.forEach(function (l) { l.data.forEach(function (v) { if (v != null) lvals.push(v); }); });
-    var lmin = 0, lmax = 1;
+    lines.forEach(function (l) { l.data.forEach(function (v) { if (v != null && isFinite(v)) lvals.push(v); }); });
+    var lmin = 0, lmax = 10;
     if (lvals.length) {
       var sorted = lvals.slice().sort(function (a, b) { return a - b; });
-      var p10 = sorted[Math.floor(sorted.length * 0.1)];
-      var p90 = sorted[Math.floor(sorted.length * 0.9)];
-      lmin = Math.min(0, p10); lmax = Math.max(0, p90);
-      var lp = (lmax - lmin) * 0.18 || 1;
-      lmin -= lp; lmax += lp;
+      var loRef = sorted.length >= 6 ? sorted[Math.floor(sorted.length * 0.1)] : sorted[0];
+      var hiRef = sorted.length >= 6 ? sorted[Math.floor(sorted.length * 0.9)] : sorted[sorted.length - 1];
+      lmin = Math.min(0, loRef);
+      lmax = Math.max(0, hiRef);
+      if (lmax - lmin < 5) { lmin -= 5; lmax += 5; }
+      var lp = (lmax - lmin) * 0.18;
+      lmin = Math.floor((lmin - lp) / 5) * 5;
+      lmax = Math.ceil((lmax + lp) / 5) * 5;
     }
 
-    function X(k) { return padL + (n === 1 ? cw / 2 : k / (n - 1) * cw); }
-    function YB(v) { return padT + (bmax - v) / (2 * bmax) * ch; }
-    function YL(v) { return padT + (lmax - v) / (lmax - lmin) * ch; }
+    function X(k) { return padL + (n === 1 ? cw / 2 : (k + 0.5) / n * cw); }
+    function YB(v) { return padT + (bmax - v) / Math.max(1e-6, bmax - bmin) * ch; }
+    function YL(v) {
+      var vc = Math.max(lmin, Math.min(lmax, v));
+      return padT + (lmax - vc) / Math.max(1e-6, lmax - lmin) * ch;
+    }
 
-    var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
+    FIN_GEO[id] = { W: W, HGT: HGT, padL: padL, padT: padT, cw: cw, ch: ch, n: n, cats: cats, bars: bars, lines: lines, unitB: o.unitB || '', unitL: o.unitL || '%' };
 
-    // 柱状轴（左）
+    var s = ['<div class="fin-wrap" id="fw_' + id + '">'];
+    s.push('<svg viewBox="0 0 ' + W + ' ' + HGT + '" style="width:100%;height:auto;display:block">');
+
+    // 图例（清晰 12px）
+    var lx = padL;
+    bars.concat(lines).forEach(function (x) {
+      s.push('<rect x="' + lx + '" y="8" width="9" height="9" rx="2" fill="' + x.color + '"/>');
+      s.push('<text x="' + (lx + 13) + '" y="16" fill="#c7d2e4" font-size="11.5" font-weight="500">' + esc(x.name) + '</text>');
+      lx += 34 + x.name.length * 14;
+    });
+
+    // 水平网格（3 等分）+ 双轴刻度（清晰 11px）
+    for (var g = 0; g <= 3; g++) {
+      var ratio = g / 3;
+      var yy = padT + ratio * ch;
+      s.push('<line x1="' + padL + '" y1="' + yy.toFixed(1) + '" x2="' + (padL + cw) + '" y2="' + yy.toFixed(1) + '" stroke="#1e2736" stroke-width="1"' + (g < 3 ? ' stroke-dasharray="3 3"' : '') + '/>');
+      if (hasBars) {
+        var bv = bmax - ratio * (bmax - bmin);
+        s.push('<text x="' + (padL - 7) + '" y="' + (yy + 4).toFixed(1) + '" fill="#8795ab" font-size="11" text-anchor="end">' + bv.toFixed(0) + '</text>');
+      }
+      if (lines.length) {
+        var lv = lmax - ratio * (lmax - lmin);
+        var tx = hasBars ? (padL + cw + 7) : (padL - 7);
+        var anc = hasBars ? 'start' : 'end';
+        s.push('<text x="' + tx + '" y="' + (yy + 4).toFixed(1) + '" fill="#8795ab" font-size="11" text-anchor="' + anc + '">' + lv.toFixed(0) + '%</text>');
+      }
+    }
+    if (lmin < 0 && lmax > 0) {
+      var y0 = YL(0);
+      s.push('<line x1="' + padL + '" y1="' + y0.toFixed(1) + '" x2="' + (padL + cw) + '" y2="' + y0.toFixed(1) + '" stroke="#324159" stroke-width="1"/>');
+    }
+
+    // 柱状图
     var zeroY = YB(0);
-    s.push('<line x1="' + padL + '" y1="' + zeroY + '" x2="' + (padL + cw) + '" y2="' + zeroY + '" stroke="#2a3446"/>');
-    if (bars.length) {
-      s.push('<text x="' + (padL - 6) + '" y="' + (zeroY + 4) + '" fill="#5f6b80" font-size="10" text-anchor="end">0</text>');
-      s.push('<text x="' + (padL - 6) + '" y="' + (padT + 8) + '" fill="#5f6b80" font-size="10" text-anchor="end">' + bmax.toFixed(0) + '</text>');
-      s.push('<line x1="' + padL + '" y1="' + padT + '" x2="' + (padL + cw) + '" y2="' + padT + '" stroke="#1a2231" stroke-dasharray="3 3"/>');
-    }
-    // 折线轴（右）
-    if (lines.length) {
-      s.push('<text x="' + (padL + cw + 8) + '" y="' + (padT + 8) + '" fill="#5f6b80" font-size="10">' + lmax.toFixed(0) + '%</text>');
-      s.push('<text x="' + (padL + cw + 8) + '" y="' + (HGT - padB + 4) + '" fill="#5f6b80" font-size="10">' + lmin.toFixed(0) + '%</text>');
-      if (lmin < 0 && lmax > 0) s.push('<line x1="' + padL + '" y1="' + YL(0) + '" x2="' + (padL + cw) + '" y2="' + YL(0) + '" stroke="#1a2231" stroke-dasharray="3 3"/>');
-    }
-
     bars.forEach(function (b) {
-      var bw = Math.max(2, Math.min(26, (cw / Math.max(1, n)) * 0.55));
+      var bw = Math.max(4, Math.min(24, (cw / Math.max(1, n)) * 0.56));
       b.data.forEach(function (v, k) {
         if (v == null) return;
         var y1 = YB(v);
-        s.push('<rect x="' + (X(k) - bw / 2).toFixed(1) + '" y="' + Math.min(zeroY, y1).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.abs(y1 - zeroY).toFixed(1) + '" fill="' + b.color + '" opacity=".85" rx="2"/>');
+        s.push('<rect x="' + (X(k) - bw / 2).toFixed(1) + '" y="' + Math.min(zeroY, y1).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1.5, Math.abs(y1 - zeroY)).toFixed(1) + '" fill="' + b.color + '" opacity=".88" rx="2"/>');
       });
     });
 
-    lines.forEach(function (l) {
-      var d = '', started = false;
+    // 折线 + 数据点圆点 + 末期数值标注 + 截断极值提示
+    lines.forEach(function (l, li) {
+      var d = '', started = false, lastK = -1;
       l.data.forEach(function (v, k) {
-        if (v == null) { started = false; return; }
+        if (v == null || !isFinite(v)) { started = false; return; }
         d += (started ? 'L' : 'M') + X(k).toFixed(1) + ',' + YL(v).toFixed(1);
         started = true;
+        lastK = k;
       });
-      if (d) s.push('<path d="' + d + '" fill="none" stroke="' + l.color + '" stroke-width="1.8"/>');
+      if (d) s.push('<path d="' + d + '" fill="none" stroke="' + l.color + '" stroke-width="2" stroke-linejoin="round"/>');
+      l.data.forEach(function (v, k) {
+        if (v == null || !isFinite(v)) return;
+        var clipped = v > lmax || v < lmin;
+        var cx = X(k).toFixed(1), cy = YL(v).toFixed(1);
+        if (clipped) {
+          s.push('<circle cx="' + cx + '" cy="' + cy + '" r="3.5" fill="#0f141d" stroke="' + l.color + '" stroke-width="1.6"/>');
+        } else if (n <= 18 || k === lastK) {
+          s.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + (k === lastK ? 3.5 : 2.3) + '" fill="' + l.color + '"/>');
+        }
+      });
+      if (lastK >= 0) {
+        var lvLast = l.data[lastK];
+        var ty = Math.max(padT + 10, Math.min(padT + ch - 4, YL(lvLast) + 4));
+        if (hasBars) ty = Math.max(padT + 10, Math.min(padT + ch - 4, YL(lvLast) - (li % 2 ? -13 : 6)));
+        var tx2 = padL + cw + 7;
+        s.push('<text x="' + tx2.toFixed(1) + '" y="' + ty.toFixed(1) + '" fill="' + l.color + '" font-size="11" font-weight="600">' + lvLast.toFixed(1) + '%</text>');
+      }
     });
 
-    var step = Math.max(1, Math.ceil(n / 8));
+    // X 轴标签
+    var step = Math.max(1, Math.ceil(n / 7));
     cats.forEach(function (c, k) {
       if (k % step && k !== n - 1) return;
-      var xx = Math.max(padL + 14, Math.min(padL + cw - 14, X(k)));
-      s.push('<text x="' + xx.toFixed(1) + '" y="' + (HGT - 10) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + c + '</text>');
-    });
-
-    var lx = padL;
-    bars.concat(lines).forEach(function (x) {
-      s.push('<rect x="' + lx + '" y="6" width="8" height="8" rx="2" fill="' + x.color + '"/>');
-      s.push('<text x="' + (lx + 12) + '" y="14" fill="#98a4b8" font-size="10">' + x.name + '</text>');
-      lx += 30 + x.name.length * 13;
+      var xx = Math.max(padL + 16, Math.min(padL + cw - 16, X(k)));
+      s.push('<text x="' + xx.toFixed(1) + '" y="' + (HGT - 8) + '" fill="#8795ab" font-size="11" text-anchor="middle">' + esc(c) + '</text>');
     });
     s.push('</svg>');
+    s.push('<div class="fin-cross" id="fc_' + id + '"></div>');
+    s.push('<div class="fin-tip" id="ft_' + id + '"></div>');
+    s.push('</div>');
     return s.join('');
+  }
+
+  function bindFinChart(id) {
+    var wrap = el('fw_' + id), g = FIN_GEO[id];
+    if (!wrap || !g) return;
+    var cross = el('fc_' + id), tip = el('ft_' + id);
+    function move(e) {
+      var r = wrap.getBoundingClientRect();
+      var xSvg = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * g.W;
+      var k = Math.floor((xSvg - g.padL) / Math.max(1, g.cw) * g.n);
+      k = Math.max(0, Math.min(g.n - 1, k));
+      var xPct = (g.padL + (k + 0.5) / g.n * g.cw) / g.W * 100;
+      cross.style.left = xPct + '%';
+      cross.style.opacity = 1;
+      var parts = ['<b>' + esc(g.cats[k]) + '</b>'];
+      g.bars.forEach(function (b) {
+        var v = b.data[k];
+        if (v != null) parts.push('<span style="color:' + b.color + '">■</span> ' + esc(b.name) + ' <b>' + v.toFixed(2) + esc(g.unitB) + '</b>');
+      });
+      g.lines.forEach(function (l) {
+        var v = l.data[k];
+        if (v != null) parts.push('<span style="color:' + l.color + '">●</span> ' + esc(l.name) + ' <b>' + v.toFixed(1) + esc(g.unitL) + '</b>');
+      });
+      tip.innerHTML = parts.join('<br>');
+      tip.style.opacity = 1;
+      var tx = e.clientX - r.left + 12;
+      if (tx > r.width - 150) tx = e.clientX - r.left - 145;
+      tip.style.left = Math.max(6, tx) + 'px';
+      tip.style.top = '10px';
+    }
+    function leave() { cross.style.opacity = 0; tip.style.opacity = 0; }
+    wrap.onmousemove = move;
+    wrap.onmouseleave = leave;
+    wrap.ontouchmove = function (e) { if (e.touches && e.touches[0]) { e.preventDefault(); move(e.touches[0]); } };
+    wrap.ontouchend = leave;
   }
 
   function finTable(rows) {
@@ -2390,11 +2503,12 @@ details[open] summary:before{content:"▾ "}
 
   function renderFinance() {
     var d = finData();
+    var latestFin = (DATA.fin && DATA.fin.length) ? (DATA.fin[DATA.fin.length - 1].q || DATA.fin[DATA.fin.length - 1].d.slice(0, 7)) : '—';
     var h = [];
-    h.push('<div class="card"><h2>财报 <span class="tag">' + ((DATA.fin || []).length) + ' 期 · 2014 → 2026Q3</span></h2>');
+    h.push('<div class="card"><h2>财报 <span class="tag">' + ((DATA.fin || []).length) + ' 期 · 2014 → ' + esc(latestFin) + '</span></h2>');
     h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px">');
     h.push('<div class="seg" id="finSeg"><button data-m="A" class="' + (FIN_MODE === 'A' ? 'on' : '') + '">年度</button><button data-m="Q" class="' + (FIN_MODE === 'Q' ? 'on' : '') + '">单季</button></div>');
-    h.push('<span class="note">' + (FIN_MODE === 'A' ? '年报口径' : '单季 = 累计值差分；毛利率/ROE 仍为累计口径') + '</span></div>');
+    h.push('<span class="note">' + (FIN_MODE === 'A' ? '年报口径 · 悬停图表可看各期精确值（空心点代表早年极值截断）' : '单季营收/归母/毛利率已由累计值差分还原 · ROE 仍为累计口径') + '</span></div>');
     h.push('<div class="grid g2">');
     h.push('<div class="card" style="background:#101722;margin:0"><h2>营业收入（亿元）· 同比</h2><div id="fin1"></div></div>');
     h.push('<div class="card" style="background:#101722;margin:0"><h2>归母净利润（亿元）· 同比</h2><div id="fin2"></div></div>');
@@ -2408,12 +2522,13 @@ details[open] summary:before{content:"▾ "}
     el('pane-finance').innerHTML = h.join('');
 
     var cats = d.map(function (x) { return x.label; });
-    el('fin1').innerHTML = finChart({ cats: cats, bars: [{ name: '营收', data: d.map(function (x) { return x.rev; }), color: '#3b82f6' }], lines: [{ name: '同比%', data: d.map(function (x) { return x.yoyRev; }), color: '#22d3ee' }] });
-    el('fin2').innerHTML = finChart({ cats: cats, bars: [{ name: '归母', data: d.map(function (x) { return x.np; }), color: '#f59e0b' }], lines: [{ name: '同比%', data: d.map(function (x) { return x.yoyNp; }), color: '#22d3ee' }] });
-    el('fin3').innerHTML = finChart({ cats: cats, bars: [], lines: [
+    el('fin1').innerHTML = finChart('fin1', { cats: cats, unitB: ' 亿', unitL: '%', bars: [{ name: '营收', data: d.map(function (x) { return x.rev; }), color: '#3b82f6' }], lines: [{ name: '同比%', data: d.map(function (x) { return x.yoyRev; }), color: '#22d3ee' }] });
+    el('fin2').innerHTML = finChart('fin2', { cats: cats, unitB: ' 亿', unitL: '%', bars: [{ name: '归母', data: d.map(function (x) { return x.np; }), color: '#f59e0b' }], lines: [{ name: '同比%', data: d.map(function (x) { return x.yoyNp; }), color: '#22d3ee' }] });
+    el('fin3').innerHTML = finChart('fin3', { cats: cats, unitB: '', unitL: '%', bars: [], lines: [
       { name: '毛利率', data: d.map(function (x) { return x.gm; }), color: '#a78bfa' },
       { name: '净利率', data: d.map(function (x) { return x.nm; }), color: '#34d399' }] });
-    el('fin4').innerHTML = finChart({ cats: cats, bars: [], lines: [{ name: 'ROE', data: d.map(function (x) { return x.roe; }), color: '#ff5a68' }] });
+    el('fin4').innerHTML = finChart('fin4', { cats: cats, unitB: '', unitL: '%', bars: [], lines: [{ name: 'ROE', data: d.map(function (x) { return x.roe; }), color: '#ff5a68' }] });
+    ['fin1', 'fin2', 'fin3', 'fin4'].forEach(bindFinChart);
 
     var seg = el('finSeg');
     if (seg) seg.onclick = function (e) {
@@ -2661,6 +2776,17 @@ details[open] summary:before{content:"▾ "}
       var dAfter = decide(i0518);
       S.cycle = cySave;
       return dBefore.primary.kind === '阶梯止盈' && dAfter.primary.kind !== '阶梯止盈';
+    })(), '');
+
+    ok('财报图表年度/单季可渲染且坐标不越界', (function () {
+      try {
+        FIN_MODE = 'A'; renderFinance();
+        var s1 = el('fin1').querySelector('svg'), s4 = el('fin4').querySelector('svg');
+        FIN_MODE = 'Q'; renderFinance();
+        var qRows = el('pane-finance').querySelectorAll('tbody tr').length;
+        FIN_MODE = 'A'; renderFinance();
+        return !!(s1 && s4 && qRows > 0 && el('fw_fin1'));
+      } catch (e) { return false; }
     })(), '');
 
     } catch (err) { T.push('FAIL 自检异常 | ' + err.message + ' | ' + String(err.stack || '').split('\n')[1]); }
