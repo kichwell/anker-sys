@@ -1198,6 +1198,13 @@
   var FRESH = { at: null, err: false, loading: true };
 
   function loadFreshness() {
+    try {
+      var c = JSON.parse(sessionStorage.getItem('anker.fresh') || 'null');
+      if (c && Date.now() - c.t < 300000) {
+        FRESH.at = new Date(c.at); FRESH.isBot = c.bot; FRESH.loading = false;
+        renderFreshness(); return;
+      }
+    } catch (e) { }
     fetch('https://api.github.com/repos/kichwell/anker-sys/commits?per_page=10')
       .then(function (r) { return r.json(); })
       .then(function (list) {
@@ -1210,6 +1217,9 @@
         FRESH.isBot = !!bot;
         FRESH.at = new Date(c.commit.committer.date);
         FRESH.loading = false;
+        try {
+          sessionStorage.setItem('anker.fresh', JSON.stringify({ t: Date.now(), at: FRESH.at.toISOString(), bot: FRESH.isBot }));
+        } catch (e) { }
         renderFreshness();
       })
       .catch(function () { FRESH.err = true; FRESH.loading = false; renderFreshness(); });
@@ -1265,7 +1275,9 @@
     var h = [];
     var acls = p.kind === '止损' ? 'a-stop' : (p.kind === '加仓' ? 'a-buy' : (p.kind === '观察' ? 'a-hold' : 'a-sell'));
 
-    h.push('<div class="card"><h2>今日状态 <span class="tag">' + B.d[S.idx] + '</span></h2>');
+    h.push('<div class="card"><h2>今日状态 <span class="tag">' +
+      ((S.idx === N - 1 && LIVE.ok && LIVE.ts.slice(0, 10) > B.d[N - 1]) ? '基于 ' + B.d[N - 1] + ' 收盘' : B.d[S.idx]) +
+      '</span></h2>');
     if (LIVE.ok) {
       var staleDays = weekdaysBetween(B.d[N - 1], todayStr());
       if (staleDays >= 1) h.push('<div class="warnbox" style="margin-bottom:12px">K 线截至 ' + B.d[N - 1] + '，之后已有 ' + staleDays + ' 个交易日。行情是新的，但均线/状态/ATR 还没补上之后的收盘 —— 运行 <code>make fetch &amp;&amp; make news &amp;&amp; make pub</code> 即可补齐。</div>');

@@ -53,6 +53,7 @@ platform/
   template.html   # 外壳 + 全部 CSS。占位符 /*__DATA__*/ 和 /*__APP__*/
   app.js          # 全部逻辑：指标 → 状态 → 决策 → 渲染。约 1200 行
   data.json       # 构建产物：行情 + 参考特征 + 研究结论（勿手改）
+  logo.svg        # Anker wordmark（内联进 HTML，构建时替换 <!--__LOGO__-->)
   anker-platform.html          # 私人版产物（gitignore，含真实持仓）
   anker-platform-public.html   # 清零版产物（make pub-safe）
 

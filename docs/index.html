@@ -23,7 +23,7 @@ body{
 .wrap{max-width:1240px;margin:0 auto;padding:22px 22px 60px}
 header.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:12px}
-.brand .mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(140deg,#2b6cff,#8b5cf6);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;letter-spacing:-.5px;box-shadow:0 6px 18px rgba(60,110,255,.35)}
+.brand .logo{height:26px;width:auto;display:block;flex:none}
 .brand h1{font-size:17px;font-weight:700;letter-spacing:.2px}
 .brand h1 em{font-style:normal;color:var(--tx3);font-weight:500;font-size:13px;margin-left:6px}
 .brand p{font-size:12px;color:var(--tx3);margin-top:-2px}
@@ -61,6 +61,7 @@ nav.tabs button.active{background:linear-gradient(180deg,#2a3d5c,#22304a);color:
   table{font-size:11px}
   th,td{padding:5px 4px}
   .brand h1{font-size:15px}
+  .brand .logo{height:21px}
   .brand h1 em{display:none}
   .brand p{display:none}
   .top{gap:10px}
@@ -71,6 +72,7 @@ nav.tabs button.active{background:linear-gradient(180deg,#2a3d5c,#22304a);color:
   /* 手机上持仓表隐藏成本列，让盈亏能一屏看到 */
   #posCard table th:nth-child(3),
   #posCard table td:nth-child(3){display:none}
+  #posCard table .muted{display:none}
   #chartWrap{height:340px}
   .kv .val{font-size:19px}
   .action .main{font-size:16px}
@@ -170,7 +172,7 @@ details[open] summary:before{content:"▾ "}
 <div class="wrap">
   <header class="top">
     <div class="brand">
-      <div class="mark">安</div>
+      <svg class="logo" viewBox="0 0 175.32477 41.791176" role="img" aria-label="Anker" xmlns="http://www.w3.org/2000/svg"> <g id="layer1" transform="translate(-13.691019,-88.755416)"> <g style="font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:119.37005615px;line-height:1.25;letter-spacing:0px;word-spacing:0px;fill:#00a7e1;fill-opacity:1;stroke:none;stroke-width:2.48687625" id="text817"> <path d="m 180.03972,109.27214 q 3.03088,-2.33144 4.31318,-4.89603 1.39886,-2.56459 1.16572,-5.595475 -0.46629,-4.54632 -3.49717,-7.227484 -3.03088,-2.797735 -7.34406,-2.797735 h -15.85383 v 34.738554 h 6.2949 v -14.22183 h 7.46063 l 8.97607,14.22183 h 7.46063 z m -0.58286,-10.491505 q -0.11657,2.098305 -1.39887,3.264025 -1.16572,1.04915 -3.3806,1.04915 h -9.55893 v -8.160061 h 9.55893 q 2.68117,0.116572 3.73032,1.398868 1.04915,1.282295 1.04915,2.448018 z m -68.77767,11.773805 8.16006,12.93953 h 7.46063 l -11.54066,-18.41843 z m 13.40582,-21.799024 h -8.04349 L 99.488247,110.67101 V 88.755416 h -6.411478 v 31.707674 q 0,0.93258 0.582862,1.86515 0.582861,0.81601 1.981729,1.16573 0.582862,0.11657 1.398868,-0.11658 0.932579,-0.23314 1.632013,-1.04915 z m 13.98867,20.400154 12.47324,0.11657 v -6.17833 h -12.47324 z m 0,0 z m 15.73727,-20.400154 h -24.82991 v 31.707674 q 0.11658,1.28229 0.93258,2.21487 0.93258,0.81601 2.21488,0.81601 h 21.68245 v -6.06176 H 135.39252 V 94.933749 h 18.41843 z m -73.440564,0 V 110.67101 L 63.933689,88.755416 h -8.160062 v 34.738554 h 6.411477 V 97.03205 l 19.001289,25.29619 q 0.699434,0.81601 1.51544,1.04915 0.932578,0.23315 1.51544,0.11658 1.398868,-0.34972 1.981729,-1.16573 0.582862,-0.93257 0.582862,-1.86515 V 88.755416 Z M 30.011144,90.620573 13.691019,123.49397 h 7.110912 L 33.042024,98.780635 45.282118,123.49397 h 6.994339 L 36.189477,90.737145 q -1.049151,-1.865157 -3.147453,-1.865157 -2.098302,0 -3.03088,1.748585 z m 0,0 z m 8.742924,27.977357 h -4.196604 q 0,0 0,-0.11657 l 0.816007,-8.8595 q -0.116573,-0.11657 -0.116573,-0.11657 l -9.092641,11.89038 v 0 h 0.116573 4.196603 q 0,0.11657 0,0.11657 l -0.816006,8.97607 q 0,0.11657 0.116572,0 L 38.87064,118.7145 v -0.11657 z m 0,0 z" style="font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;fill:#00a7e1;fill-opacity:1;stroke-width:2.48687625" id="path819" /> </g> </g></svg>
       <div>
         <h1>安克创新<em>300866 · A+H</em></h1>
       </div>
@@ -1406,6 +1408,13 @@ details[open] summary:before{content:"▾ "}
   var FRESH = { at: null, err: false, loading: true };
 
   function loadFreshness() {
+    try {
+      var c = JSON.parse(sessionStorage.getItem('anker.fresh') || 'null');
+      if (c && Date.now() - c.t < 300000) {
+        FRESH.at = new Date(c.at); FRESH.isBot = c.bot; FRESH.loading = false;
+        renderFreshness(); return;
+      }
+    } catch (e) { }
     fetch('https://api.github.com/repos/kichwell/anker-sys/commits?per_page=10')
       .then(function (r) { return r.json(); })
       .then(function (list) {
@@ -1418,6 +1427,9 @@ details[open] summary:before{content:"▾ "}
         FRESH.isBot = !!bot;
         FRESH.at = new Date(c.commit.committer.date);
         FRESH.loading = false;
+        try {
+          sessionStorage.setItem('anker.fresh', JSON.stringify({ t: Date.now(), at: FRESH.at.toISOString(), bot: FRESH.isBot }));
+        } catch (e) { }
         renderFreshness();
       })
       .catch(function () { FRESH.err = true; FRESH.loading = false; renderFreshness(); });
@@ -1473,7 +1485,9 @@ details[open] summary:before{content:"▾ "}
     var h = [];
     var acls = p.kind === '止损' ? 'a-stop' : (p.kind === '加仓' ? 'a-buy' : (p.kind === '观察' ? 'a-hold' : 'a-sell'));
 
-    h.push('<div class="card"><h2>今日状态 <span class="tag">' + B.d[S.idx] + '</span></h2>');
+    h.push('<div class="card"><h2>今日状态 <span class="tag">' +
+      ((S.idx === N - 1 && LIVE.ok && LIVE.ts.slice(0, 10) > B.d[N - 1]) ? '基于 ' + B.d[N - 1] + ' 收盘' : B.d[S.idx]) +
+      '</span></h2>');
     if (LIVE.ok) {
       var staleDays = weekdaysBetween(B.d[N - 1], todayStr());
       if (staleDays >= 1) h.push('<div class="warnbox" style="margin-bottom:12px">K 线截至 ' + B.d[N - 1] + '，之后已有 ' + staleDays + ' 个交易日。行情是新的，但均线/状态/ATR 还没补上之后的收盘 —— 运行 <code>make fetch &amp;&amp; make news &amp;&amp; make pub</code> 即可补齐。</div>');

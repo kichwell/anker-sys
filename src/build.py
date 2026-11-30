@@ -137,6 +137,13 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
     with open(os.path.join(PLATFORM, "app.js"), encoding="utf-8") as f:
         app = f.read()
 
+    logo_path = os.path.join(PLATFORM, "logo.svg")
+    logo = ""
+    if os.path.exists(logo_path):
+        with open(logo_path, encoding="utf-8") as f:
+            logo = f.read().strip()
+    tpl = tpl.replace("<!--__LOGO__-->", logo)
+
     blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     blob = blob.replace("</", "<\\/")
     html = tpl.replace("/*__DATA__*/", blob).replace("/*__APP__*/", app)

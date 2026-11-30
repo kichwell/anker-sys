@@ -2,6 +2,8 @@
 
 **在线地址：https://kichwell.github.io/anker-sys/**
 
+页面顶部是 Anker 官方 wordmark（矢量内联，源自 Wikimedia Commons），页脚显示数据截至日与最近一次自动更新的时间。
+
 一个**单文件 HTML**。双击打开就能用，不联网、不装环境、不上传数据 —— 行情、引擎、界面全部内嵌在 `platform/anker-platform.html` 里（169 KB）。
 
 - 持仓：A 股 `300866` + 港股通 `00668.HK`，合并按人民币计价
