@@ -139,6 +139,16 @@ label.f{display:block;font-size:11px;color:var(--tx3);margin-bottom:5px}
 .metric-readout,.metric-axis{color:var(--tx2);fill:var(--tx2);font-size:12px;font-variant-numeric:tabular-nums}
 .metric-grid{stroke:var(--line2)}
 #chartWrap{position:relative;width:100%;height:420px;user-select:none;touch-action:none;overscroll-behavior:contain}
+.intra-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.intra-panel{min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:#101722}
+.intra-panel h3{font-size:14px;color:var(--tx);margin-bottom:6px}
+.intra-panel h3 span{font-size:11px;font-weight:500;color:var(--tx2);margin-left:4px}
+.intra-quote,.intra-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px}
+.intra-quote strong{font-size:20px;font-variant-numeric:tabular-nums}
+.intra-quote .note,.intra-meta{color:var(--tx2)}
+.intra-avg{color:var(--amber)}
+.intra-empty{display:grid;place-items:center;min-height:218px;text-align:center;color:var(--tx2)}
+@media(max-width:640px){.intra-grid{grid-template-columns:minmax(0,1fr)}}
 #intraOverlay{position:fixed;inset:0;background:rgba(5,8,13,.88);display:none;align-items:center;justify-content:center;z-index:60;padding:18px}
 .intra-card{width:min(940px,96vw);background:linear-gradient(180deg,var(--card),#111722);border:1px solid var(--line2);border-radius:14px;padding:18px 20px;box-shadow:0 24px 60px rgba(0,0,0,.6)}
 .intra-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;flex-wrap:wrap}
@@ -287,7 +297,7 @@ details[open] summary:before{content:"▾ "}
       } catch (e) { LIVE.ok = false; LIVE.err = e.message; }
       renderHeader();
       renderDecision();
-      if (S.tab === 'market') { refreshPosCard(); renderDayStats(); renderValuation(); renderIntradayBox(); }
+      if (S.tab === 'market') { refreshPosCard(); renderDayStats(); renderValuation(); }
     }, function () { LIVE.ok = false; LIVE.err = '请求失败'; renderHeader(); });
     setTimeout(function () {
       if (!LIVE.ok && !LIVE.err) { LIVE.err = '超时'; renderHeader(); }
@@ -1314,97 +1324,123 @@ details[open] summary:before{content:"▾ "}
     tip.style.top = Math.max(4, e.clientY - r.top - 40) + 'px';
   }
 
-  /* ---------- 今日分时（独立卡片，A/H 跟随市场切换） ---------- */
+  /* ---------- 今日分时（A/H 对照，独立于历史 K 线市场选择） ---------- */
+  var INTRA_MARKETS = {
+    A: { code: 'sz300866', label: 'A 股 · 300866', unit: 'CNY', lot: 100, slots: 240, breakAt: 120, lunch: '11:30 / 13:00', close: '15:00' },
+    H: { code: 'hk00668', label: '港股 · 00668.HK', unit: 'HKD', lot: 1, slots: 330, breakAt: 150, lunch: '12:00 / 13:00', close: '16:00' }
+  };
   var INTRA_LIVE = {};
+  var INTRA_PENDING = {};
 
-  function loadIntradayBox() {
-    var mk = S.market;
-    var code = mk === 'A' ? 'sz300866' : 'hk00668';
-    var name = '_mi' + (++INTRA_SEQ);
-    var sc = document.createElement('script');
-    sc.src = 'https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=' + code + '&_var=' + name + '&_=' + Date.now();
-    sc.onload = function () {
-      try {
-        var r = window[name];
-        var node = r && r.data && r.data[code] && r.data[code].data;
-        if (!node || !node.data || !node.data.length) throw new Error('empty');
-        var isA = mk === 'A';
-        var pts = node.data.map(function (line) {
-          var p = line.trim().split(/\s+/);
-          var price = +p[1], vol = +p[2], amt = +p[3];
-          var avg = vol > 0 ? amt / (vol * (isA ? 100 : 1)) : price;
-          return { t: p[0].slice(0, 2) + ':' + p[0].slice(2), c: price, avg: avg };
-        });
-        INTRA_LIVE[mk] = {
-          pre: isA ? LIVE.prevA : LIVE.prevH,
-          pts: pts,
-          date: (node.date || '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'),
-          ts: pts[pts.length - 1].t
-        };
-      } catch (e) {
-        INTRA_LIVE[mk] = { pre: null, pts: [], err: true };
-      }
-      if (S.market === mk) renderIntradayBox();
+  function parseIntradayBox(result, market) {
+    var stock = result && result.data && result.data[market.code];
+    var node = stock && stock.data;
+    if (!node || !Array.isArray(node.data) || typeof node.date !== 'string' || !/^\d{8}$/.test(node.date)) return null;
+    var pts = [];
+    node.data.forEach(function (line) {
+      if (typeof line !== 'string') return;
+      var p = line.trim().split(/\s+/);
+      if (!/^(?:[01]\d|2[0-3])[0-5]\d$/.test(p[0])) return;
+      var price = +p[1], vol = +p[2], amt = +p[3];
+      if (!(price > 0) || !Number.isFinite(price)) return;
+      var avg = vol > 0 && amt > 0 ? amt / (vol * market.lot) : null;
+      pts.push({ t: p[0].slice(0, 2) + ':' + p[0].slice(2), c: price, avg: Number.isFinite(avg) ? avg : null });
+    });
+    if (!pts.length) return null;
+    // 使用同一响应里的昨收，避免用另一市场或另一交易日的报价。
+    var quote = stock.qt && stock.qt[market.code];
+    var pre = quote ? Number(quote[4]) : NaN;
+    return {
+      pre: Number.isFinite(pre) && pre > 0 ? pre : null,
+      pts: pts,
+      date: node.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'),
+      ts: pts[pts.length - 1].t
     };
-    sc.onerror = function () { INTRA_LIVE[mk] = { pre: null, pts: [], err: true }; if (S.market === mk) renderIntradayBox(); };
-    document.head.appendChild(sc);
-    setTimeout(function () {
-      if (!INTRA_LIVE[mk]) { INTRA_LIVE[mk] = { pre: null, pts: [], err: true }; if (S.market === mk) renderIntradayBox(); }
-    }, 8000);
   }
 
-  function renderIntradayBox() {
-    var box = el('intraBox');
+  function loadIntradayBox() {
+    Object.keys(INTRA_MARKETS).forEach(loadIntradayMarket);
+  }
+
+  function loadIntradayMarket(mk) {
+    if (INTRA_PENDING[mk]) return;
+    var market = INTRA_MARKETS[mk];
+    var name = '_mi' + (++INTRA_SEQ);
+    var sc = document.createElement('script');
+    INTRA_PENDING[mk] = true;
+    sc.src = 'https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=' + market.code + '&_var=' + name + '&_=' + Date.now();
+    function finish(data) {
+      clearTimeout(timer);
+      sc.onload = sc.onerror = null;
+      sc.remove();
+      delete window[name];
+      INTRA_PENDING[mk] = false;
+      INTRA_LIVE[mk] = data || { err: true };
+      renderIntradayBox(mk);
+    }
+    sc.onload = function () { finish(parseIntradayBox(window[name], market)); };
+    sc.onerror = function () { finish(null); };
+    var timer = setTimeout(sc.onerror, 8000);
+    document.head.appendChild(sc);
+  }
+
+  function renderIntradayBox(mk) {
+    var box = el('intraBox' + mk);
     if (!box) return;
-    var d = INTRA_LIVE[S.market];
-    if (!d) { box.innerHTML = '<div class="note">加载中…</div>'; return; }
-    if (d.err || !d.pts || !d.pts.length) {
-      box.innerHTML = '<div class="note">暂时取不到分时数据（接口不可用或休市）。</div>';
+    var market = INTRA_MARKETS[mk], d = INTRA_LIVE[mk];
+    if (!d) { box.innerHTML = '<div class="intra-empty note">加载中…</div>'; return; }
+    if (d.err) {
+      box.innerHTML = '<div class="intra-empty note">暂时取不到分时数据（接口不可用或休市）。</div>';
       return;
     }
-    var livePre = S.market === 'A' ? LIVE.prevA : LIVE.prevH;
-    var pts = d.pts, pre = livePre || d.pre || pts[0].c, last = pts[pts.length - 1].c;
-    var chg = last / pre - 1, up = chg >= 0;
-    var col = up ? '#ff5a68' : '#2fd07a';
-    var W = 1080, HGT = 240, padL = 8, padR = 58, padT = 14, padB = 26;
+    var pts = d.pts, pre = d.pre || pts[0].c, last = pts[pts.length - 1].c;
+    var chg = d.pre ? last / d.pre - 1 : null;
+    var col = chg == null ? '#4da3ff' : (chg >= 0 ? '#ff5a68' : '#2fd07a');
+    var W = box.clientWidth || 520, HGT = 218, padL = 14, padR = 54, padT = 14, padB = 26;
     var cw = W - padL - padR, ch = HGT - padT - padB;
     var dev = 0;
-    pts.forEach(function (p) { dev = Math.max(dev, Math.abs(p.c - pre), Math.abs(p.avg - pre)); });
+    pts.forEach(function (p) { dev = Math.max(dev, Math.abs(p.c - pre), p.avg == null ? 0 : Math.abs(p.avg - pre)); });
     dev = dev * 1.12 || pre * 0.01;
     var hi = pre + dev, lo = pre - dev;
-    var SLOTS = S.market === 'A' ? 241 : 331;
-    function X(k) { return padL + k / (SLOTS - 1) * cw; }
+    function X(k) { return padL + k / market.slots * cw; }
+    function pointX(p) {
+      var minute = +p.t.slice(0, 2) * 60 + +p.t.slice(3);
+      var slot = minute >= 13 * 60 ? market.breakAt + minute - 13 * 60 : minute - (9 * 60 + 30);
+      return X(Math.max(0, Math.min(market.slots, slot))).toFixed(1);
+    }
     function Y(v) { return padT + (hi - v) / (hi - lo) * ch; }
-    var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
+    var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block" role="img" aria-label="' + market.label + '分时走势">'];
     [hi, pre, lo].forEach(function (v, i) {
-      s.push('<line x1="' + padL + '" y1="' + Y(v).toFixed(1) + '" x2="' + (padL + cw) + '" y2="' + Y(v).toFixed(1) + '" stroke="' + (i === 1 ? '#3a4a63' : '#1a2231') + '" stroke-dasharray="' + (i === 1 ? '4 4' : '0') + '"/>');
+      var reference = i === 1 && d.pre != null;
+      s.push('<line x1="' + padL + '" y1="' + Y(v).toFixed(1) + '" x2="' + (padL + cw) + '" y2="' + Y(v).toFixed(1) + '" stroke="' + (reference ? '#3a4a63' : '#1a2231') + '" stroke-dasharray="' + (reference ? '4 4' : '0') + '"/>');
       s.push('<text x="' + (padL + cw + 8) + '" y="' + (Y(v) + 4).toFixed(1) + '" fill="#5f6b80" font-size="10">' + v.toFixed(2) + '</text>');
     });
     var area = '', line = '';
     pts.forEach(function (p, k) {
-      line += (k ? 'L' : 'M') + X(k).toFixed(1) + ',' + Y(p.c).toFixed(1);
+      line += (k ? 'L' : 'M') + pointX(p) + ',' + Y(p.c).toFixed(1);
     });
-    area = line + 'L' + X(pts.length - 1).toFixed(1) + ',' + Y(pre).toFixed(1) + 'L' + X(0).toFixed(1) + ',' + Y(pre).toFixed(1) + 'Z';
+    area = line + 'L' + pointX(pts[pts.length - 1]) + ',' + Y(pre).toFixed(1) + 'L' + pointX(pts[0]) + ',' + Y(pre).toFixed(1) + 'Z';
     s.push('<path d="' + area + '" fill="' + col + '" opacity=".08"/>');
     s.push('<path d="' + line + '" fill="none" stroke="' + col + '" stroke-width="1.6"/>');
-    var avg = '';
-    pts.forEach(function (p, k) { avg += (k ? 'L' : 'M') + X(k).toFixed(1) + ',' + Y(p.avg).toFixed(1); });
-    s.push('<path d="' + avg + '" fill="none" stroke="#ffb020" stroke-width="1.1" opacity=".9"/>');
-    var ticks = S.market === 'A' ? [[0, '09:30'], [120, '11:30/13:00'], [240, '15:00']]
-      : [[0, '09:30'], [150, '12:00/13:00'], [330, '16:00']];
+    var avg = '', started = false;
+    pts.forEach(function (p) {
+      if (p.avg == null) { started = false; return; }
+      avg += (started ? 'L' : 'M') + pointX(p) + ',' + Y(p.avg).toFixed(1);
+      started = true;
+    });
+    if (avg) s.push('<path d="' + avg + '" fill="none" stroke="#ffb020" stroke-width="1.1" opacity=".9"/>');
+    var ticks = [[0, '09:30'], [market.breakAt, market.lunch], [market.slots, market.close]];
     ticks.forEach(function (x) {
       s.push('<text x="' + X(x[0]).toFixed(1) + '" y="' + (HGT - 8) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + x[1] + '</text>');
     });
     s.push('</svg>');
-    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:10px;margin-bottom:10px">' +
-      '<div style="display:flex;gap:18px;align-items:baseline;flex-wrap:wrap">' +
-        '<span style="font-size:20px;font-weight:700" class="' + cls(chg) + '">' + fmt(last) + '</span>' +
-        '<span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
-        '<span class="note">昨收 ' + fmt(pre) + ' ｜ 更新 ' + d.ts + '</span>' +
-      '</div>' +
-      '<span class="note">' + (d.date === todayStr() ? '<span class="live-dot"></span>实时 · ' : '') +
-        d.date + (d.date === todayStr() ? '' : ' · 上一交易日') + ' ｜ <span style="color:#ffb020">黄线=均价</span></span>' +
-      '</div>' + s.join('');
+    var today = d.date === todayStr();
+    box.innerHTML = '<div class="intra-quote"><strong class="' + cls(chg) + '">' + fmt(last) + '</strong>' +
+      '<span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
+      '<span class="note">昨收 ' + fmt(d.pre) + '</span></div>' +
+      '<div class="intra-meta note">' + (today ? '<span><span class="live-dot"></span>今日</span>' : '<span>最近交易日</span>') +
+      '<span>' + esc(d.date) + ' · ' + esc(d.ts) + '</span>' +
+      (avg ? '<span class="intra-avg">黄线＝均价</span>' : '') + '</div>' + s.join('');
   }
 
   /* ---------- 估值分位（独立于股价窗口） ---------- */
@@ -1903,11 +1939,15 @@ details[open] summary:before{content:"▾ "}
     var mk = S.market;
     var h = [];
     h.push('<div id="posCard">' + positionCardHTML() + '</div>');
-    h.push('<div class="card"><h2>今日分时 <span class="tag">分钟线</span></h2>');
-    h.push('<div class="seg" id="intraSeg" style="margin-bottom:12px">');
-    h.push('<button data-m="A" class="' + (mk === 'A' ? 'on' : '') + '">A 股</button>');
-    h.push('<button data-m="H" class="' + (mk === 'H' ? 'on' : '') + '">港股 00668</button>');
-    h.push('</div><div id="intraBox"></div></div>');
+    h.push('<div class="card"><h2>今日分时 <span class="tag">A/H 对照 · 分钟线</span></h2>');
+    h.push('<div class="intra-grid">');
+    Object.keys(INTRA_MARKETS).forEach(function (key) {
+      var market = INTRA_MARKETS[key];
+      h.push('<section class="intra-panel" aria-labelledby="intraHeading' + key + '">');
+      h.push('<h3 id="intraHeading' + key + '">' + market.label + ' <span>' + market.unit + '</span></h3>');
+      h.push('<div id="intraBox' + key + '"></div></section>');
+    });
+    h.push('</div></div>');
     h.push('<div class="card"><h2>' + (mk === 'A' ? '安克创新 A 股 300866' : '安克创新 H 股 00668.HK') + ' <span class="tag">' + (mk === 'A' ? '前复权' : 'HKD') + '</span></h2>');
     h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px">');
     h.push('<div class="seg" id="tfSeg">');
@@ -1945,8 +1985,7 @@ details[open] summary:before{content:"▾ "}
     renderChart();
     renderDayStats();
     renderValuation();
-    loadIntradayBox();
-    renderIntradayBox();
+    Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
 
     var metricOptions = el('metricOptions');
     metricOptions.onclick = function (e) {
@@ -1976,12 +2015,6 @@ details[open] summary:before{content:"▾ "}
       var b = e.target.closest('button'); if (!b) return;
       setMarket(b.getAttribute('data-m'));
     };
-    var iseg = el('intraSeg');
-    if (iseg) iseg.onclick = function (e) {
-      var b = e.target.closest('button'); if (!b) return;
-      setMarket(b.getAttribute('data-m'));
-    };
-
     var bl = el('btnLatest');
     if (bl) bl.onclick = function () { S.idx = N - 1; setRange(); renderChart(); renderDayStats(); renderValuation(); renderHeader(); renderDecision(); };
 
@@ -2642,7 +2675,11 @@ details[open] summary:before{content:"▾ "}
     Array.prototype.forEach.call(document.querySelectorAll('.pane'), function (p) {
       p.classList.toggle('active', p.id === 'pane-' + t);
     });
-    if (t === 'market') { renderChart(); }
+    if (t === 'market') {
+      renderChart();
+      Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
+      if (!document.hidden) loadIntradayBox();
+    }
     if (t === 'news') { if (!NEWS_LIVE) loadNewsLive(); renderNews(); }
   }
 
@@ -2651,7 +2688,11 @@ details[open] summary:before{content:"▾ "}
     switchTab(b.getAttribute('data-tab'));
   };
   window.addEventListener('resize', function () {
-    if (S.tab === 'market') { renderChart(true); paintCursor(); }
+    if (S.tab === 'market') {
+      renderChart(true);
+      paintCursor();
+      Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
+    }
   });
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') closeIntraday();
@@ -2868,6 +2909,35 @@ details[open] summary:before{content:"▾ "}
         S.market = before.market; S.tf = before.tf; chartMetric = before.metric;
         renderMarket(); switchTab(before.tab);
         VIEW.start = before.start; VIEW.end = before.end; renderChart(true);
+      }
+    })(), '');
+
+    ok('今日分时左 A 右 H，按各自报价绘图且单边失败独立降级', (function () {
+      var saved = INTRA_LIVE;
+      try {
+        var fixtures = { data: {
+          sz300866: { data: { date: '20261130', data: ['0930 112 100 1120000', '1400 120 200 2320000'] }, qt: { sz300866: [0, 0, 0, 0, '100'] } },
+          hk00668: { data: { date: '20261130', data: ['0930 96 0 0', '1400 90 2000 180000'] }, qt: { hk00668: [0, 0, 0, 0, '100'] } }
+        } };
+        INTRA_LIVE = { A: parseIntradayBox(fixtures, INTRA_MARKETS.A), H: parseIntradayBox(fixtures, INTRA_MARKETS.H) };
+        var a = el('intraBoxA'), h = el('intraBoxH');
+        var pane = el('pane-market'), wasActive = pane.classList.contains('active');
+        pane.classList.add('active');
+        Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
+        var ar = a.getBoundingClientRect(), hr = h.getBoundingClientRect();
+        var layout = matchMedia('(max-width:640px)').matches ? hr.top > ar.top : hr.left > ar.left && hr.top === ar.top;
+        pane.classList.toggle('active', wasActive);
+        var both = layout && (a.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          !el('intraSeg') && a.querySelector('svg') && h.querySelector('svg') &&
+          a.textContent.includes('+20.00%') && h.textContent.includes('-10.00%') &&
+          a.textContent.includes('15:00') && h.textContent.includes('16:00') &&
+          INTRA_LIVE.A.pts[0].avg === 112 && INTRA_LIVE.H.pts[0].avg === null && INTRA_LIVE.H.pts[1].avg === 90;
+        INTRA_LIVE.H = { err: true };
+        renderIntradayBox('H');
+        return !!(both && h.textContent.includes('暂时取不到') && a.querySelector('svg'));
+      } finally {
+        INTRA_LIVE = saved;
+        Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
       }
     })(), '');
 

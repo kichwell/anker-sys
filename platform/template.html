@@ -139,6 +139,16 @@ label.f{display:block;font-size:11px;color:var(--tx3);margin-bottom:5px}
 .metric-readout,.metric-axis{color:var(--tx2);fill:var(--tx2);font-size:12px;font-variant-numeric:tabular-nums}
 .metric-grid{stroke:var(--line2)}
 #chartWrap{position:relative;width:100%;height:420px;user-select:none;touch-action:none;overscroll-behavior:contain}
+.intra-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.intra-panel{min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:#101722}
+.intra-panel h3{font-size:14px;color:var(--tx);margin-bottom:6px}
+.intra-panel h3 span{font-size:11px;font-weight:500;color:var(--tx2);margin-left:4px}
+.intra-quote,.intra-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px}
+.intra-quote strong{font-size:20px;font-variant-numeric:tabular-nums}
+.intra-quote .note,.intra-meta{color:var(--tx2)}
+.intra-avg{color:var(--amber)}
+.intra-empty{display:grid;place-items:center;min-height:218px;text-align:center;color:var(--tx2)}
+@media(max-width:640px){.intra-grid{grid-template-columns:minmax(0,1fr)}}
 #intraOverlay{position:fixed;inset:0;background:rgba(5,8,13,.88);display:none;align-items:center;justify-content:center;z-index:60;padding:18px}
 .intra-card{width:min(940px,96vw);background:linear-gradient(180deg,var(--card),#111722);border:1px solid var(--line2);border-radius:14px;padding:18px 20px;box-shadow:0 24px 60px rgba(0,0,0,.6)}
 .intra-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px;flex-wrap:wrap}
