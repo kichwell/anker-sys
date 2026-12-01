@@ -1174,26 +1174,27 @@
     function pointX(p) {
       var minute = +p.t.slice(0, 2) * 60 + +p.t.slice(3);
       var slot = minute >= 13 * 60 ? market.breakAt + minute - 13 * 60 : minute - (9 * 60 + 30);
-      return X(Math.max(0, Math.min(market.slots, slot))).toFixed(1);
+      return X(Math.max(0, Math.min(market.slots, slot)));
     }
     function Y(v) { return padT + (hi - v) / (hi - lo) * ch; }
+    var points = pts.map(function (p) { return { x: pointX(p), y: Y(p.c) }; });
     var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block" role="img" aria-label="' + market.label + '分时走势">'];
     [hi, pre, lo].forEach(function (v, i) {
       var reference = i === 1 && d.pre != null;
       s.push('<line x1="' + padL + '" y1="' + Y(v).toFixed(1) + '" x2="' + (padL + cw) + '" y2="' + Y(v).toFixed(1) + '" stroke="' + (reference ? '#3a4a63' : '#1a2231') + '" stroke-dasharray="' + (reference ? '4 4' : '0') + '"/>');
       s.push('<text x="' + (padL + cw + 8) + '" y="' + (Y(v) + 4).toFixed(1) + '" fill="#5f6b80" font-size="10">' + v.toFixed(2) + '</text>');
     });
-    var area = '', line = '';
-    pts.forEach(function (p, k) {
-      line += (k ? 'L' : 'M') + pointX(p) + ',' + Y(p.c).toFixed(1);
-    });
-    area = line + 'L' + pointX(pts[pts.length - 1]) + ',' + Y(pre).toFixed(1) + 'L' + pointX(pts[0]) + ',' + Y(pre).toFixed(1) + 'Z';
+    var line = points.map(function (p, k) {
+      return (k ? 'L' : 'M') + p.x.toFixed(1) + ',' + p.y.toFixed(1);
+    }).join('');
+    var baseY = Y(pre).toFixed(1);
+    var area = line + 'L' + points[points.length - 1].x.toFixed(1) + ',' + baseY + 'L' + points[0].x.toFixed(1) + ',' + baseY + 'Z';
     s.push('<path d="' + area + '" fill="' + col + '" opacity=".08"/>');
     s.push('<path d="' + line + '" fill="none" stroke="' + col + '" stroke-width="1.6"/>');
     var avg = '', started = false;
-    pts.forEach(function (p) {
+    pts.forEach(function (p, k) {
       if (p.avg == null) { started = false; return; }
-      avg += (started ? 'L' : 'M') + pointX(p) + ',' + Y(p.avg).toFixed(1);
+      avg += (started ? 'L' : 'M') + points[k].x.toFixed(1) + ',' + Y(p.avg).toFixed(1);
       started = true;
     });
     if (avg) s.push('<path d="' + avg + '" fill="none" stroke="#ffb020" stroke-width="1.1" opacity=".9"/>');
@@ -1208,7 +1209,52 @@
       '<span class="note">昨收 ' + fmt(d.pre) + '</span></div>' +
       '<div class="intra-meta note">' + (today ? '<span><span class="live-dot"></span>今日</span>' : '<span>最近交易日</span>') +
       '<span>' + esc(d.date) + ' · ' + esc(d.ts) + '</span>' +
-      (avg ? '<span class="intra-avg">黄线＝均价</span>' : '') + '</div>' + s.join('');
+      (avg ? '<span class="intra-avg">黄线＝均价</span>' : '') + '</div>' +
+      '<div class="mini-wrap intra-chart">' + s.join('') +
+      '<div class="mini-cross" aria-hidden="true"></div><div class="mini-dot" aria-hidden="true"></div>' +
+      '<div class="mini-tip" aria-hidden="true"></div></div>';
+    bindIntradayCursor(box.querySelector('.intra-chart'), points, W, HGT, function (k) {
+      var p = pts[k], move = d.pre ? p.c / d.pre - 1 : null;
+      return '<b>' + esc(d.date) + ' · ' + esc(p.t) + '</b><br>价格 <b>' + fmt(p.c) + ' ' + market.unit +
+        '</b> · <span class="' + cls(move) + '">' + pct(move, 2) + '</span><br>均价 ' +
+        (p.avg == null ? '—' : fmt(p.avg) + ' ' + market.unit);
+    });
+  }
+
+  function bindIntradayCursor(wrap, points, width, height, tooltipHTML) {
+    var cross = wrap.querySelector('.mini-cross'), dot = wrap.querySelector('.mini-dot'), tip = wrap.querySelector('.mini-tip');
+    var last = -1;
+    function move(e) {
+      var r = wrap.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      var x = (e.clientX - r.left) / r.width * width;
+      // 按实际绘制的分钟坐标找最近点，不把午休或缺失分钟当成等距样本。
+      var k = 0;
+      for (var i = 1; i < points.length; i++) {
+        if (Math.abs(points[i].x - x) <= Math.abs(points[k].x - x)) k = i;
+      }
+      if (k === last) return;
+      last = k;
+      var p = points[k];
+      var px = p.x / width * r.width, py = p.y / height * r.height;
+      cross.style.left = dot.style.left = px + 'px';
+      dot.style.top = py + 'px';
+      tip.innerHTML = tooltipHTML(k);
+      var tw = tip.offsetWidth, th = tip.offsetHeight, gap = 10;
+      var left = px + gap + tw <= r.width ? px + gap : px - gap - tw;
+      tip.style.left = Math.max(0, Math.min(r.width - tw, left)) + 'px';
+      tip.style.top = Math.max(0, Math.min(r.height - th, py - th / 2)) + 'px';
+      wrap.classList.add('is-inspecting');
+    }
+    function leave() {
+      last = -1;
+      wrap.classList.remove('is-inspecting');
+    }
+    wrap.addEventListener('pointerdown', move);
+    wrap.addEventListener('pointermove', move);
+    wrap.addEventListener('pointerleave', leave);
+    wrap.addEventListener('pointercancel', leave);
+    wrap.addEventListener('pointerup', function (e) { if (e.pointerType !== 'mouse') leave(); });
   }
 
   /* ---------- 估值分位（独立于股价窗口） ---------- */
@@ -2705,6 +2751,37 @@
         return !!(both && h.textContent.includes('暂时取不到') && a.querySelector('svg'));
       } finally {
         INTRA_LIVE = saved;
+        Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
+      }
+    })(), '');
+
+    ok('A/H 分时指针吸附实际分钟并显示独立浮窗', (function () {
+      var saved = INTRA_LIVE, pane = el('pane-market'), wasActive = pane.classList.contains('active');
+      try {
+        INTRA_LIVE = {
+          A: { date: '2026-11-30', ts: '15:00', pre: 100, pts: [{ t: '09:30', c: 100, avg: null }, { t: '09:31', c: 102, avg: 101 }, { t: '15:00', c: 120, avg: 110 }] },
+          H: { date: '2026-11-30', ts: '16:00', pre: 80, pts: [{ t: '09:30', c: 81, avg: null }] }
+        };
+        pane.classList.add('active');
+        Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
+        var a = el('intraBoxA').querySelector('.intra-chart'), h = el('intraBoxH').querySelector('.intra-chart');
+        var ar = a.getBoundingClientRect(), hr = h.getBoundingClientRect();
+        a.dispatchEvent(new PointerEvent('pointermove', { clientX: ar.left + ar.width * 0.2, pointerType: 'mouse' }));
+        var at = a.querySelector('.mini-tip'), marker = a.querySelector('.mini-dot');
+        var correct = a.classList.contains('is-inspecting') && !h.classList.contains('is-inspecting') &&
+          at.textContent.includes('09:31') && at.textContent.includes('102.00 CNY') && at.textContent.includes('101.00 CNY') &&
+          parseFloat(marker.style.left) < ar.width * 0.1 && marker.style.left === a.querySelector('.mini-cross').style.left;
+        a.dispatchEvent(new PointerEvent('pointermove', { clientX: ar.right - 2, pointerType: 'mouse' }));
+        var tr = at.getBoundingClientRect();
+        correct = correct && at.textContent.includes('15:00') && tr.left >= ar.left - 1 && tr.right <= ar.right + 1;
+        a.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+        h.dispatchEvent(new PointerEvent('pointerdown', { clientX: hr.left + 14, pointerType: 'touch' }));
+        var touch = h.classList.contains('is-inspecting') && h.querySelector('.mini-tip').textContent.includes('81.00 HKD');
+        h.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch' }));
+        return correct && touch && !a.classList.contains('is-inspecting') && !h.classList.contains('is-inspecting');
+      } finally {
+        INTRA_LIVE = saved;
+        pane.classList.toggle('active', wasActive);
         Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
       }
     })(), '');
