@@ -672,6 +672,29 @@
   var MEAS = null, SC = null, _raf = null, DRAG = null;
   var HIX = {}, HF = null, INTRA_SEQ = 0, INTRA_CACHE = {};
   var SER_CACHE = {};
+  var chartMetric = 'v';
+  var CHART_METRICS = { v: '成交量', a: '成交额', amplitude: '振幅' };
+
+  function metricText(value, metric) {
+    if (value == null) return '暂无数据';
+    if (metric === 'amplitude') return pctp(value, 2);
+    var unit = metric === 'a' ? (S.market === 'H' ? '港元' : '元') : (S.market === 'H' ? '股' : '手');
+    if (value >= 1e8) return fmt(value / 1e8) + ' 亿' + unit;
+    if (value >= 1e4) return fmt(value / 1e4) + ' 万' + unit;
+    return yuan(value) + ' ' + unit;
+  }
+
+  function updateMetricReadout(bar) {
+    var readout = el('metricReadout');
+    if (readout) readout.textContent = bar ? bar.d + ' · ' + metricText(bar[chartMetric], chartMetric) : '暂无数据';
+  }
+
+  function renderMetricBar() {
+    return '<div class="metric-bar"><div id="metricOptions" class="metric-options" role="group" aria-label="K 线副图指标">' +
+      Object.keys(CHART_METRICS).map(function (key) {
+        return '<button type="button" data-metric="' + key + '" aria-pressed="' + (chartMetric === key) + '">' + CHART_METRICS[key] + '</button>';
+      }).join('') + '</div><span id="metricReadout" class="metric-readout"></span></div>';
+  }
 
   H.d.forEach(function (d, k) { HIX[d] = k; });
 
@@ -713,14 +736,16 @@
     var out = [], cur = null;
     for (var i = 0; i < src.d.length; i++) {
       var key = periodKey(src.d[i], tf);
+      var amount = src.a ? src.a[i] : null;
       if (!cur || cur.key !== key) {
         if (cur) out.push(cur);
-        cur = { key: key, d: src.d[i], o: src.o[i], h: src.h[i], l: src.l[i], c: src.c[i], v: src.v[i], ref: toB(i) };
+        cur = { key: key, d: src.d[i], o: src.o[i], h: src.h[i], l: src.l[i], c: src.c[i], v: src.v[i], a: amount, ref: toB(i) };
       } else {
         cur.h = Math.max(cur.h, src.h[i]);
         cur.l = Math.min(cur.l, src.l[i]);
         cur.c = src.c[i];
         cur.v += src.v[i];
+        cur.a = cur.a == null || amount == null ? null : cur.a + amount;
         cur.d = src.d[i];
         cur.ref = toB(i);
       }
@@ -728,6 +753,7 @@
     if (cur) out.push(cur);
     var closes = out.map(function (x) { return x.c; });
     out.forEach(function (x, k) {
+      x.amplitude = k > 0 && closes[k - 1] > 0 ? (x.h - x.l) / closes[k - 1] : null;
       x.ma20 = sma(closes, k, 20);
       x.ma60 = sma(closes, k, 60);
     });
@@ -782,7 +808,7 @@
     var a = ser();
     var i0 = Math.max(0, VIEW.start), i1 = Math.min(a.length, VIEW.end);
     var n = i1 - i0;
-    var padL = 6, padR = 58, padT = 12, padB = 60;
+    var padL = 6, padR = 86, padT = 12, padB = 91;
     var cw = W - padL - padR, ch = HGT - padT - padB;
 
     var minP = Infinity, maxP = -Infinity, i;
@@ -837,18 +863,30 @@
       if (d) s.push('<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="1.1" opacity=".8"/>');
     });
 
-    var vols = [];
-    for (i = i0; i < i1; i++) vols.push(a[i].v);
-    vols.sort(function (x, y) { return x - y; });
-    var vmax = vols[Math.floor(vols.length * 0.95)] || 1;
-    var vh = 40, vy = padT + ch + 12;
+    var maxMetric = 0, hasMetric = false;
+    var vh = 64, vy = padT + ch + 14;
     for (i = i0; i < i1; i++) {
-      var bh = Math.min(1, a[i].v / vmax) * vh;
-      var upv = i > i0 ? a[i].c >= a[i - 1].c : true;
-      s.push('<rect x="' + Xof(i).toFixed(1) + '" y="' + (vy + vh - bh).toFixed(1) + '" width="' + Math.max(1, Math.min(cw / n - 0.4, 22)).toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + (upv ? '#ff5a68' : '#2fd07a') + '" opacity=".5"/>');
+      var metricValue = a[i][chartMetric];
+      if (metricValue != null) { hasMetric = true; maxMetric = Math.max(maxMetric, metricValue); }
     }
+    s.push('<g id="metricPlot" data-metric="' + chartMetric + '">');
+    s.push('<line x1="' + padL + '" x2="' + (padL + cw) + '" y1="' + vy + '" y2="' + vy + '" class="metric-grid"/>');
+    if (hasMetric) {
+      s.push('<text x="' + (padL + cw + 6) + '" y="' + (vy + 11) + '" class="metric-axis">' + metricText(maxMetric, chartMetric) + '</text>');
+      var metricWidth = Math.max(1, Math.min(cw / n * 0.65, 22));
+      for (i = i0; i < i1; i++) {
+        var value = a[i][chartMetric];
+        if (value == null) continue;
+        var bh = maxMetric ? value / maxMetric * vh : 0;
+        var upv = i > 0 ? a[i].c >= a[i - 1].c : a[i].c >= a[i].o;
+        s.push('<rect x="' + (Xof(i) - metricWidth / 2).toFixed(1) + '" y="' + (vy + vh - bh).toFixed(1) + '" width="' + metricWidth.toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + (upv ? '#ff5a68' : '#2fd07a') + '" opacity=".72"/>');
+      }
+    } else {
+      s.push('<text x="' + (padL + cw / 2) + '" y="' + (vy + vh / 2) + '" class="metric-axis" text-anchor="middle">当前区间暂无' + CHART_METRICS[chartMetric] + '数据</text>');
+    }
+    s.push('</g>');
 
-    var ry = vy + vh + 6, rh = 4;
+    var ry = vy + vh + 4, rh = 4;
     if (S.market === 'A' && S.tf === 'D') {
       for (i = i0; i < i1; i++) {
         var di = a[i].ref;
@@ -877,6 +915,7 @@
         xdot.setAttribute('cx', Xof(ck)); xdot.setAttribute('cy', Yof(a[ck].c));
       }
     }
+    updateMetricReadout(inView ? a[ck] : a[VIEW.end - 1]);
     paintMeasure();
   }
 
@@ -990,7 +1029,7 @@
       openIntraday(ser()[idxAt(e.clientX)].ref);
     };
 
-    wrap.onpointerleave = function () { if (!DRAG) { var t = el('tip'); if (t) t.style.opacity = 0; } };
+    wrap.onpointerleave = function () { if (!DRAG) { var t = el('tip'); if (t) t.style.opacity = 0; paintCursor(); } };
 
     /* 滚轮缩放：非被动监听 + 以指针为中心 + 边界收敛。
        用 addEventListener({passive:false}) 而不是 onwheel，确保第一次就能 preventDefault。 */
@@ -1042,6 +1081,7 @@
     } else if (S.market === 'H') {
       extra = '<br>折人民币 ¥' + fmt(b.c * (LIVE.ok && LIVE.fx ? LIVE.fx : S.pos.fx)) + ' ｜ AH ' + pct(premAt(b.ref));
     }
+    updateMetricReadout(b);
     tip.innerHTML = '<b>' + b.d + '</b><br>收 ' + fmt(b.c) + ' <span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
       '<br>高 ' + fmt(b.h) + ' 低 ' + fmt(b.l) + extra +
       '<br><span class="muted">双击看当天分时</span>';
@@ -1660,6 +1700,7 @@
     h.push('</div>');
     h.push('<button class="btn sm ghost" id="btnLatest">回到最新</button></div></div>');
     h.push('<div id="chartWrap"></div>');
+    h.push(renderMetricBar());
     h.push('<div class="legend">');
     h.push('<span><i style="background:#ff5a68"></i>涨</span><span><i style="background:#2fd07a"></i>跌</span><span><i style="background:#ffb020"></i>MA20</span><span><i style="background:#a78bfa"></i>MA60</span>');
     if (mk === 'A') {
@@ -1684,6 +1725,17 @@
     renderValuation();
     loadIntradayBox();
     renderIntradayBox();
+
+    var metricOptions = el('metricOptions');
+    metricOptions.onclick = function (e) {
+      var button = e.target.closest('button[data-metric]');
+      if (!button) return;
+      chartMetric = button.getAttribute('data-metric');
+      Array.prototype.forEach.call(metricOptions.children, function (item) {
+        item.setAttribute('aria-pressed', item === button);
+      });
+      renderChart(true);
+    };
 
     var seg = el('tfSeg');
     if (seg) seg.onclick = function (e) {
@@ -1844,7 +1896,7 @@
     h.push('<div class="grid g4">');
     h.push(kv('开盘 / 最高', fmt(b.o) + ' / ' + fmt(b.h), '', ''));
     h.push(kv('最低 / 收盘', fmt(b.l) + ' / ' + fmt(b.c), pct(chg, 2), cls(chg)));
-    h.push(kv('成交量', (b.v / 1e4).toFixed(2) + ' 万手', S.market === 'A' ? '换手 ' + B.t[i].toFixed(2) + '%' : '港股', ''));
+    h.push(kv('成交量', metricText(b.v, 'v'), S.market === 'A' ? '换手 ' + B.t[i].toFixed(2) + '%' : '港股', ''));
     if (S.market === 'A') {
       var f = F[i];
       h.push(kv('状态', '<span class="s-' + f.state + '" style="font-size:15px">' + f.state + '</span>', 'MA20 ' + fmt(f.ma20) + ' ｜ MA60 ' + fmt(f.ma60), ''));
@@ -2573,6 +2625,37 @@
         FIN_MODE = 'A'; renderFinance();
         return !!(s1 && s4 && qRows > 0 && el('fw_fin1'));
       } catch (e) { return false; }
+    })(), '');
+
+    ok('港股成交量/成交额/振幅可切换且保留图表视窗', (function () {
+      var before = { market: S.market, tf: S.tf, metric: chartMetric, start: VIEW.start, end: VIEW.end, tab: S.tab };
+      try {
+        S.market = 'H'; S.tf = 'D'; renderMarket(); switchTab('market');
+        VIEW.start = 1; VIEW.end = Math.min(12, H.d.length); renderChart(true);
+        var end = VIEW.end;
+        var buttons = el('metricOptions');
+        return ['v', 'a', 'amplitude'].every(function (key, k) {
+          var button = buttons.querySelector('[data-metric="' + key + '"]');
+          button.click();
+          return el('metricPlot').getAttribute('data-metric') === key && button.getAttribute('aria-pressed') === 'true' &&
+            buttons.querySelectorAll('[aria-pressed="true"]').length === 1 &&
+            el('metricReadout').textContent.includes(['股', '港元', '%'][k]) &&
+            VIEW.start === 1 && VIEW.end === end;
+        });
+      } finally {
+        S.market = before.market; S.tf = before.tf; chartMetric = before.metric;
+        renderMarket(); switchTab(before.tab);
+        VIEW.start = before.start; VIEW.end = before.end; renderChart(true);
+      }
+    })(), '');
+
+    ok('周 K 成交额按日加总，缺失值不伪装为零', (function () {
+      var src = { d: ['2026-11-23', '2026-11-24', '2026-11-30', '2026-12-01'],
+        o: [10, 10, 10, 10], h: [13, 13, 14, 15], l: [9, 9, 8, 9],
+        c: [11, 12, 13, 14], v: [1, 2, 3, 4], a: [11, 24, 39, null] };
+      var weekly = buildSeries(src, 'W', function (i) { return i; });
+      return weekly.length === 2 && weekly[0].a === 35 && weekly[0].v === 3 && weekly[0].amplitude === null &&
+        weekly[1].a === null && weekly[1].amplitude === (15 - 8) / 12;
     })(), '');
 
     } catch (err) { T.push('FAIL 自检异常 | ' + err.message + ' | ' + String(err.stack || '').split('\n')[1]); }

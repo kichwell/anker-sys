@@ -8,6 +8,7 @@
 """
 import json
 import os
+from math import fsum
 from typing import Dict, List, Optional
 
 from . import features, news as newser, research, store
@@ -20,15 +21,17 @@ DOCS = os.path.join(ROOT, "docs", "index.html")
 DATA_JSON = os.path.join(PLATFORM, "data.json")
 
 
-def _compact(bars: List[Dict]) -> Dict:
+def _compact(bars: List[Dict], price_digits: int = 2) -> Dict:
     return {
         "d": [b["date"] for b in bars],
-        "o": [round(b["open"], 2) for b in bars],
-        "h": [round(b["high"], 2) for b in bars],
-        "l": [round(b["low"], 2) for b in bars],
-        "c": [round(b["close"], 2) for b in bars],
+        "o": [round(b["open"], price_digits) for b in bars],
+        "h": [round(b["high"], price_digits) for b in bars],
+        "l": [round(b["low"], price_digits) for b in bars],
+        "c": [round(b["close"], price_digits) for b in bars],
         "v": [int(b["volume"]) for b in bars],
         "t": [round(b["turnover"], 3) for b in bars],
+        # 部分备用行情源用 0 表示未提供成交额，不能当成零成交。
+        "a": [round(b["amount"], 2) if b["amount"] > 0 else None for b in bars],
     }
 
 
@@ -125,14 +128,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "idx_name": rules.get("benchmark", {}).get("name", "创业板指"),
         },
         "bars": compact_bars,
-        "hbars": {
-            "d": [b["date"] for b in hbars],
-            "o": [round(b["open"], 3) for b in hbars],
-            "h": [round(b["high"], 3) for b in hbars],
-            "l": [round(b["low"], 3) for b in hbars],
-            "c": [round(b["close"], 3) for b in hbars],
-            "v": [int(b["volume"]) for b in hbars],
-        } if hbars else {"d": [], "o": [], "h": [], "l": [], "c": [], "v": []},
+        "hbars": _compact(hbars, price_digits=3),
         "idx": {
             "code": "399006",
             "c": [round(x, 2) if x is not None else None for x in idx_aligned],
@@ -154,11 +150,11 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
             "episodes": eps,
             "episodeSummary": {
                 "n": len(eps),
-                "avg_gain": (sum(e["gain"] for e in eps) / len(eps)) if eps else 0,
-                "avg_days": (sum(e["days"] for e in eps) / len(eps)) if eps else 0,
-                "after20": (sum(e["after_20d"] for e in eps) / len(eps)) if eps else 0,
-                "after40": (sum(e["after_40d"] for e in eps) / len(eps)) if eps else 0,
-                "avg_mdd": (sum(e["mdd_after"] for e in eps) / len(eps)) if eps else 0,
+                "avg_gain": (fsum(e["gain"] for e in eps) / len(eps)) if eps else 0,
+                "avg_days": (fsum(e["days"] for e in eps) / len(eps)) if eps else 0,
+                "after20": (fsum(e["after_20d"] for e in eps) / len(eps)) if eps else 0,
+                "after40": (fsum(e["after_40d"] for e in eps) / len(eps)) if eps else 0,
+                "avg_mdd": (fsum(e["mdd_after"] for e in eps) / len(eps)) if eps else 0,
             },
             "replay": {k: v for k, v in rp.items() if k != "trades"},
             "replayTrades": rp.get("trades", [])[-12:],

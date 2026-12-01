@@ -121,7 +121,7 @@ make check        # docs/index.html 是否与源码同步
 
 ### 改数据 schema
 同时改三处，否则静默崩：`build.py` 的 payload、`app.js` 的读取、`data.json` 的消费点。
-`data.json` 顶层：`meta / bars / hbars / ref / defaults / research`。`bars` 是列式数组 `{d,o,h,l,c,v,t}`；`hbars` 是港股 00668 的 `{d,o,h,l,c,v}`，仅 2026-07-02 起。
+`data.json` 顶层：`meta / bars / hbars / ref / defaults / research`。`bars` 和 `hbars` 都是列式数组 `{d,o,h,l,c,v,t,a}`，其中 `a` 为本币成交额，缺失时为 `null`；港股 00668 仅 2026-07-02 起。
 
 ---
 
