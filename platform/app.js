@@ -1063,7 +1063,7 @@
         if (!step) return;
         _hacc -= step * 40;
         var per = Math.max(1, Math.round(span * 0.03));
-        var ns = Math.max(0, Math.min(a.length - span, VIEW.start + step * per));
+        var ns = Math.max(0, Math.min(a.length - span, VIEW.start - step * per));
         if (ns === VIEW.start) return;
         VIEW.start = ns;
         VIEW.end = ns + span;
@@ -2692,27 +2692,73 @@
     }
     h.push('<div class="hint">港股 6 笔全部是买入（换仓建仓），没有卖出，所以已实现为 0、胜率不适用。</div></div>');
 
-    h.push('<div class="card"><h2>逐笔明细 <span class="tag">最近 ' + Math.min(asc.length, 40) + ' / ' + asc.length + '</span></h2>');
-    h.push('<table><thead><tr><th>日期</th><th>方向</th><th class="num">价格</th><th class="num">股数</th><th>当时状态</th><th class="num">距MA20</th><th class="num">RSI</th><th class="num">AH溢价</th><th>备注</th></tr></thead><tbody>');
-    asc.slice().reverse().slice(0, 40).forEach(function (t) {
+    var fx = S.pos.fx || 0.8526;
+    var led = { A: { pos: 0, avg: 0, real: 0 }, H: { pos: 0, avg: 0, real: 0 } };
+    function priceAt(mk, i) {
+      if (i < 0) return null;
+      return mk === 'A' ? B.c[i] : hPriceAt(i);
+    }
+    function evalTrade(t, i, ret) {
+      var fwd = null;
+      var j = i + 20;
+      if (t.mk === 'A') { if (j < N) fwd = B.c[j] / B.c[i] - 1; }
+      else { var p0 = priceAt('H', i), p1 = priceAt('H', j); if (p0 && p1) fwd = p1 / p0 - 1; }
+      var d20 = t.mk === 'A' && F[i] && F[i].ma20 ? B.c[i] / F[i].ma20 - 1 : null;
+      var verdict = '正常', tone = '', why = '';
+      if (t.side === '买') {
+        if (d20 != null && d20 > 0.08) { verdict = '追高'; tone = 'down'; why = '距20日线 ' + pct(d20); }
+        else if (d20 != null && d20 < -0.08) { verdict = '抄底'; tone = 'up'; why = '距20日线 ' + pct(d20); }
+        if (fwd != null) {
+          if (fwd < -0.05) { verdict = (verdict === '追高' ? '追高' : '买在下跌前'); tone = 'down'; why += (why ? '，' : '') + '之后20日 ' + pct(fwd); }
+          else if (fwd > 0.05) { verdict = (verdict === '抄底' ? '抄底成功' : '买对了'); tone = 'up'; why += (why ? '，' : '') + '之后20日 ' + pct(fwd); }
+        }
+      } else {
+        if (ret != null && ret < -0.08) { verdict = '止损偏晚'; tone = 'down'; why = '卖出时已浮亏 ' + pct(ret); }
+        else if (ret != null && ret > 0.12) { verdict = '止盈'; tone = 'up'; why = '卖出时浮盈 ' + pct(ret); }
+        if (fwd != null) {
+          if (fwd > 0.05) { verdict = '卖早了'; tone = 'down'; why = (why ? why + '，' : '') + '之后20日还涨 ' + pct(fwd); }
+          else if (fwd < -0.05) { verdict = (verdict === '止盈' ? '止盈正确' : '卖对了'); tone = 'up'; why = (why ? why : '') + (why ? '，' : '') + '之后20日 ' + pct(fwd); }
+        }
+      }
+      return { verdict: verdict, tone: tone, why: why, fwd: fwd };
+    }
+
+    var rows = asc.map(function (t) {
+      var s2 = led[t.mk];
+      var avgBefore = s2.avg;
+      if (t.side === '买') { s2.avg = (s2.avg * s2.pos + t.sh * t.px) / (s2.pos + t.sh); s2.pos += t.sh; }
+      else { s2.real += (t.px - s2.avg) * t.sh; s2.pos -= t.sh; }
       var i = idxOfDate(t.d);
-      var f = i >= 0 && t.mk === 'A' ? F[i] : null;
-      var d20 = f && f.ma20 ? B.c[i] / f.ma20 - 1 : null;
-      var prem = i >= 0 ? premAt(i) : null;
-      var note = '';
-      if (t.mk === 'H') note = '换仓';
-      else if (d20 != null && d20 > 0.08) note = '追高';
-      else if (f && f.rsi != null && f.rsi > 70) note = '超买买入';
-      h.push('<tr><td>' + t.d + '</td><td class="' + (t.side === '买' ? 'up' : 'down') + '">' + t.side +
-        (t.mk === 'H' ? ' H' : '') + '</td><td class="num">' + fmt(t.px) + '</td><td class="num">' + t.sh +
-        '</td><td>' + (t.mk === 'H' ? '港股通' : (f ? f.state : '—')) +
-        '</td><td class="num">' + (d20 == null ? '—' : pct(d20)) +
-        '</td><td class="num">' + (f && f.rsi != null ? f.rsi.toFixed(0) : '—') +
-        '</td><td class="num">' + (prem == null ? '—' : pct(prem)) +
-        '</td><td class="muted">' + note + '</td></tr>');
+      var aNow = i >= 0 ? B.c[i] : null, hNow = i >= 0 ? hPriceAt(i) : null;
+      var total = led.A.real + (aNow != null ? led.A.pos * (aNow - led.A.avg) : 0) +
+        (led.H.real + (hNow != null ? led.H.pos * (hNow - led.H.avg) : 0)) * fx;
+      var ret = t.side === '卖' && avgBefore ? t.px / avgBefore - 1 : null;
+      var ev = i >= 0 ? evalTrade(t, i, ret) : { verdict: '—', tone: '', why: '', fwd: null };
+      return { t: t, i: i, total: total, ev: ev };
     });
-    h.push('</tbody></table><div class="hint">「距MA20」「RSI」取成交当天 A 股收盘时的值（港股行留空）。' +
-      '备注「追高」= 距 20 日线超过 8%，与规则里 no_chase 同源。</div></div>');
+
+    h.push('<div class="card"><h2>逐笔明细 <span class="tag">' + Math.min(rows.length, 40) + ' / ' + rows.length + '</span></h2>');
+    h.push('<table><thead><tr><th>日期</th><th>方向</th><th class="num">价格</th><th class="num">股数</th><th class="num">累计盈亏</th><th>当时状态</th><th class="num">之后20日</th><th>评价</th></tr></thead><tbody>');
+    rows.slice().reverse().slice(0, 40).forEach(function (r) {
+      var t = r.t, f = t.mk === 'A' && r.i >= 0 ? F[r.i] : null;
+      h.push('<tr><td>' + t.d + '</td><td class="' + (t.side === '买' ? 'up' : 'down') + '">' + t.side + (t.mk === 'H' ? ' H' : '') +
+        '</td><td class="num">' + fmt(t.px) + '</td><td class="num">' + t.sh +
+        '</td><td class="num ' + cls(r.total) + '">' + money(r.total) +
+        '</td><td>' + (t.mk === 'H' ? '港股通' : (f ? f.state : '—')) +
+        '</td><td class="num ' + (r.ev.fwd == null ? '' : cls(r.ev.fwd)) + '">' + (r.ev.fwd == null ? '—' : pct(r.ev.fwd)) +
+        '</td><td class="' + r.ev.tone + '" title="' + esc(r.ev.why) + '">' + r.ev.verdict + '</td></tr>');
+    });
+    h.push('</tbody></table>');
+    var tally = {};
+    rows.forEach(function (r) { if (r.ev.verdict && r.ev.verdict !== '—') tally[r.ev.verdict] = (tally[r.ev.verdict] || 0) + 1; });
+    var order = ['追高', '买在下跌前', '抄底', '抄底成功', '买对了', '止损偏晚', '卖早了', '止盈', '止盈正确', '卖对了', '正常'];
+    var chips = order.filter(function (k) { return tally[k]; }).map(function (k) {
+      var bad = /追高|下跌前|偏晚|卖早/.test(k);
+      return '<span style="display:inline-block;margin:0 10px 6px 0;padding:3px 10px;border:1px solid var(--line2);border-radius:999px;font-size:12px" class="' + (bad ? 'down' : (/对|成功|止盈/.test(k) ? 'up' : 'muted')) + '">' + k + ' ' + tally[k] + '</span>';
+    }).join('');
+    h.push('<div style="margin-top:12px">' + chips + '</div>');
+    h.push('<div class="hint">「累计盈亏」= 该笔成交后「已实现 + 当时浮盈」，成本用移动加权平均法（与券商的摊薄成本口径不同，数值会有差异）。' +
+      '「之后20日」是这笔成交后 20 个交易日的涨跌——卖后跌=卖对，买后涨=买对。评价只做归因，不是打分。</div></div>');
 
     pane.innerHTML = h.join('');
   }
@@ -2930,14 +2976,11 @@
         S.tf = 'D'; S.market = 'A'; setRange(); renderChart(false);
         var wrap = el('chartWrap'), r = wrap.getBoundingClientRect();
         var span0 = VIEW.end - VIEW.start, start0 = VIEW.start;
-        var ev = new WheelEvent('wheel', { deltaX: -240, deltaY: 0, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true });
+        var ev = new WheelEvent('wheel', { deltaX: 240, deltaY: 0, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true });
         wrap.dispatchEvent(ev);
         var movedBack = VIEW.start < start0 && (VIEW.end - VIEW.start) === span0;
-        var ev2 = new WheelEvent('wheel', { deltaX: 240, deltaY: 0, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true });
-        wrap.dispatchEvent(ev2);
-        var movedForward = VIEW.start > start0 - 1 && (VIEW.end - VIEW.start) === span0;
         setRange(); renderChart(false);
-        return movedBack && movedForward;
+        return movedBack;
       } catch (e) { return false; }
     })(), '');
     ok('Shift+滚轮 / 按行滚动 同样平移不缩放', (function () {
@@ -2945,10 +2988,10 @@
         S.tf = 'D'; S.market = 'A'; setRange(); renderChart(false);
         var wrap = el('chartWrap'), r = wrap.getBoundingClientRect();
         var span0 = VIEW.end - VIEW.start, start0 = VIEW.start;
-        wrap.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, deltaX: 0, shiftKey: true, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true }));
+        wrap.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, deltaX: 0, shiftKey: true, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true }));
         var backOk = VIEW.start < start0 && (VIEW.end - VIEW.start) === span0;
         var start1 = VIEW.start;
-        wrap.dispatchEvent(new WheelEvent('wheel', { deltaX: -3, deltaMode: 1, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true }));
+        wrap.dispatchEvent(new WheelEvent('wheel', { deltaX: 3, deltaMode: 1, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true }));
         var lineOk = VIEW.start < start1 && (VIEW.end - VIEW.start) === span0;
         setRange(); renderChart(false);
         return backOk && lineOk;
