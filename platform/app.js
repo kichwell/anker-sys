@@ -2178,66 +2178,150 @@
     return { cur: summarize(hit), base: summarize(all), horizon: horizon, th: th };
   }
 
-  function projectionCard() {
-    var i = N - 1, f = F[i], close = B.c[i];
-    var lo20 = Infinity, hi20 = 0, k;
-    for (k = Math.max(0, N - 20); k < N; k++) { lo20 = Math.min(lo20, B.l[k]); hi20 = Math.max(hi20, B.h[k]); }
-    var span = Math.max(0.01, hi20 - lo20);
-    var bull = hi20 + span * 0.5, bear = lo20 - span * 0.5, base = close;
-    var st = bucketStats(10, 0.03);
-    var pUp = st.cur ? st.cur.up : 1 / 3, pMid = st.cur ? st.cur.mid : 1 / 3, pDn = st.cur ? st.cur.down : 1 / 3;
-    var m = macdOf(), isBull = m.dif[i] > m.dea[i];
-
-    var from = Math.max(0, N - 130);
-    var histN = N - from, FWD = 10, total = histN + FWD;
-    var W = 1080, HGT = 300, padL = 6, padR = 128, padT = 16, padB = 26;
+  /* ---------- 共享 K 线渲染（研究/复盘复用行情风格） ---------- */
+  function priceChart(cfg) {
+    var from = cfg.from, to = cfg.to, fwdN = cfg.fwdN || 0;
+    var W = cfg.W || 1080, HGT = cfg.H || 300, padL = 6, padR = cfg.padR || 128, padT = 16, padB = 28;
     var cw = W - padL - padR, ch = HGT - padT - padB;
-    var yMin = Math.min(bear, B.l[from]), yMax = Math.max(bull, B.h[from]);
-    var yPad = (yMax - yMin) * 0.06; yMin -= yPad; yMax += yPad;
-    function X(k) { return padL + k / (total - 1) * cw; }
+    var histN = to - from + 1, total = histN + fwdN;
+    var yMin = Infinity, yMax = -Infinity, k;
+    for (k = from; k <= to; k++) { yMin = Math.min(yMin, B.l[k]); yMax = Math.max(yMax, B.h[k]); }
+    (cfg.fwd || []).forEach(function (p) { if (p.v) { yMin = Math.min(yMin, p.v); yMax = Math.max(yMax, p.v); } });
+    if (cfg.markers) cfg.markers.forEach(function (m) { yMin = Math.min(yMin, m.price); yMax = Math.max(yMax, m.price); });
+    var yPad = (yMax - yMin) * 0.06 || 0.5;
+    yMin -= yPad; yMax += yPad;
+    function X(k) { return padL + (k - from) / Math.max(1, total - 1) * cw; }
     function Y(v) { return padT + (yMax - v) / (yMax - yMin) * ch; }
-
     var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
-    var bw = Math.max(1.5, cw / total * 0.6);
-    for (k = from; k < N; k++) {
-      var up = B.c[k] >= B.o[k], col = up ? '#ff5a68' : '#2fd07a';
-      var xx = X(k - from);
+    var bw = Math.max(1.4, cw / total * 0.6);
+    for (k = from; k <= to; k++) {
+      var up = B.c[k] >= B.o[k], col = up ? '#ff5a68' : '#2fd07a', xx = X(k);
       s.push('<line x1="' + xx.toFixed(1) + '" y1="' + Y(B.h[k]).toFixed(1) + '" x2="' + xx.toFixed(1) + '" y2="' + Y(B.l[k]).toFixed(1) + '" stroke="' + col + '" stroke-width="1"/>');
       var y1 = Y(Math.max(B.o[k], B.c[k])), y2 = Y(Math.min(B.o[k], B.c[k]));
       s.push('<rect x="' + (xx - bw / 2).toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, y2 - y1).toFixed(1) + '" fill="' + col + '"/>');
     }
-    // 分界线
-    var xNow = X(histN - 1);
-    s.push('<line x1="' + xNow.toFixed(1) + '" y1="' + padT + '" x2="' + xNow.toFixed(1) + '" y2="' + (padT + ch) + '" stroke="#4d7fb0" stroke-dasharray="4 4" opacity=".7"/>');
-    s.push('<text x="' + (xNow + 6).toFixed(1) + '" y="' + (padT + 12) + '" fill="#7ea6cc" font-size="10">今天</text>');
-    // 三条推演路径
-    var paths = [
-      { v: bull, p: pUp, col: '#ff5a68', name: '乐观', why: '站上 20 日高 ' + fmt(hi20) + '，打开上行空间' },
-      { v: base, p: pMid, col: '#8b95a8', name: '基准', why: '在 ' + fmt(lo20) + '–' + fmt(hi20) + ' 区间震荡' },
-      { v: bear, p: pDn, col: '#2fd07a', name: '悲观', why: '跌破 20 日低 ' + fmt(lo20) + '，下一支撑' }
-    ];
-    var y0 = Y(close);
-    paths.forEach(function (p2, idx) {
-      var x0 = xNow, x1 = X(total - 1);
-      var y1 = Y(p2.v);
-      var mx = (x0 + x1) / 2, my = idx === 1 ? y0 : (y0 * 0.55 + y1 * 0.45);
-      s.push('<path d="M' + x0.toFixed(1) + ',' + y0.toFixed(1) + ' Q' + mx.toFixed(1) + ',' + my.toFixed(1) + ' ' + x1.toFixed(1) + ',' + y1.toFixed(1) + '" fill="none" stroke="' + p2.col + '" stroke-width="2" stroke-dasharray="5 4"/>');
-      s.push('<circle cx="' + x1.toFixed(1) + '" cy="' + y1.toFixed(1) + '" r="3.5" fill="' + p2.col + '"/>');
-      s.push('<text x="' + (x1 + 8).toFixed(1) + '" y="' + (y1 - 2).toFixed(1) + '" fill="' + p2.col + '" font-size="11" font-weight="600">' + p2.name + ' ' + fmt(p2.v) + '</text>');
-      s.push('<text x="' + (x1 + 8).toFixed(1) + '" y="' + (y1 + 11).toFixed(1) + '" fill="#7f8a9e" font-size="10">' + pct(p2.v / close - 1) + ' ｜ ' + (p2.p * 100).toFixed(0) + '%</text>');
+    if (cfg.ma20) {
+      var d = '';
+      for (k = Math.max(from, 19); k <= to; k++) {
+        var ma = F[k].ma20; if (!ma) continue;
+        d += (d ? 'L' : 'M') + X(k).toFixed(1) + ',' + Y(ma).toFixed(1);
+      }
+      if (d) s.push('<path d="' + d + '" fill="none" stroke="#ffb020" stroke-width="1.2" opacity=".9"/>');
+    }
+    if (fwdN) {
+      var xNow = X(to);
+      s.push('<line x1="' + xNow.toFixed(1) + '" y1="' + padT + '" x2="' + xNow.toFixed(1) + '" y2="' + (padT + ch) + '" stroke="#4d7fb0" stroke-dasharray="4 4" opacity=".7"/>');
+    }
+    var xEnd = padL + cw;
+    (cfg.bands || []).forEach(function (b) {
+      var x1 = X(to), x2 = xEnd;
+      s.push('<polygon points="' + [x1, Y(b.hi), x2, Y(b.hi), x2, Y(b.lo), x1, Y(b.lo)].join(',') + '" fill="' + b.color + '" opacity="' + b.opacity + '"/>');
     });
-    s.push('<text x="' + padL + '" y="' + (HGT - 8) + '" fill="#5f6b80" font-size="10">近 ' + histN + ' 根日K</text>');
+    (cfg.fwd || []).forEach(function (p) {
+      var x0 = X(to), x1 = xEnd, y0 = Y(B.c[to]), y1 = Y(p.v);
+      var mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      s.push('<path d="M' + x0.toFixed(1) + ',' + y0.toFixed(1) + ' Q' + mx.toFixed(1) + ',' + my.toFixed(1) + ' ' + x1.toFixed(1) + ',' + y1.toFixed(1) + '" fill="none" stroke="' + p.col + '" stroke-width="' + (p.bold ? 2 : 1.3) + '" stroke-dasharray="5 4"/>');
+      if (p.label) {
+        s.push('<circle cx="' + x1.toFixed(1) + '" cy="' + y1.toFixed(1) + '" r="3" fill="' + p.col + '"/>');
+        s.push('<text x="' + (x1 + 8).toFixed(1) + '" y="' + (y1 - 3).toFixed(1) + '" fill="' + p.col + '" font-size="10" font-weight="600">' + p.label + '</text>');
+        if (p.sub) s.push('<text x="' + (x1 + 8).toFixed(1) + '" y="' + (y1 + 10).toFixed(1) + '" fill="#7f8a9e" font-size="9.5">' + p.sub + '</text>');
+      }
+    });
+    var seen = {};
+    (cfg.markers || []).forEach(function (m) {
+      var key = m.i + m.side;
+      seen[key] = (seen[key] || 0) + 1;
+      var x = X(m.i) + (seen[key] - 1) * 4, y = Y(m.price), buy = m.side === '买';
+      var col = buy ? '#ff5a68' : '#4da3ff';
+      var dy = buy ? 9 : -9;
+      var tri = buy
+        ? [x, y + dy, x - 5, y + dy + 8, x + 5, y + dy + 8]
+        : [x, y + dy, x - 5, y + dy - 8, x + 5, y + dy - 8];
+      s.push('<polygon points="' + tri.join(',') + '" fill="' + col + '"/>');
+    });
+    [from, Math.floor((from + to) / 2), to].forEach(function (k) {
+      var tx = Math.max(padL + 16, Math.min(padL + cw - 16, X(k)));
+      s.push('<text x="' + tx.toFixed(1) + '" y="' + (HGT - 8) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + B.d[k].slice(2) + '</text>');
+    });
+    if (fwdN) {
+      var xf = xEnd;
+      s.push('<text x="' + Math.max(padL + 16, Math.min(padL + cw - 16, xf)).toFixed(1) + '" y="' + (HGT - 8) + '" fill="#7ea6cc" font-size="10" text-anchor="middle">+' + fwdN + '日</text>');
+    }
     s.push('</svg>');
+    return s.join('');
+  }
 
+  var PROJ_H = 20;
+  function addTradingDays(dateStr, n) {
+    var d = new Date(dateStr + 'T00:00:00'), left = n;
+    while (left > 0) {
+      d.setDate(d.getDate() + 1);
+      var w = d.getDay();
+      if (w !== 0 && w !== 6) left--;
+    }
+    return d.toISOString().slice(0, 10);
+  }
+
+  function forwardDist(h) {
+    var m = macdOf(), cur = N - 1;
+    var key = F[cur].state + '|' + (m.dif[cur] > m.dea[cur] ? 1 : 0);
+    var arr = [];
+    for (var i = 0; i + h < N; i++) {
+      if (F[i].state + '|' + (m.dif[i] > m.dea[i] ? 1 : 0) === key) arr.push(B.c[i + h] / B.c[i] - 1);
+    }
+    arr.sort(function (a, b) { return a - b; });
+    function q(p) {
+      if (!arr.length) return 0;
+      var idx = (arr.length - 1) * p, lo = Math.floor(idx), hi = Math.min(lo + 1, arr.length - 1);
+      return arr[lo] + (arr[hi] - arr[lo]) * (idx - lo);
+    }
+    var cut = [-0.08, -0.03, 0.03, 0.08];
+    var cnt = [0, 0, 0, 0, 0];
+    arr.forEach(function (r) {
+      if (r < cut[0]) cnt[0]++; else if (r < cut[1]) cnt[1]++; else if (r < cut[2]) cnt[2]++; else if (r < cut[3]) cnt[3]++; else cnt[4]++;
+    });
+    var n = arr.length || 1;
+    return { n: arr.length, q10: q(0.1), q25: q(0.25), q50: q(0.5), q75: q(0.75), q90: q(0.9),
+      p: cnt.map(function (c) { return c / n; }), all: arr };
+  }
+
+  function projectionCard() {
+    var i = N - 1, close = B.c[i];
+    var d = forwardDist(PROJ_H);
+    var from = Math.max(0, N - 130);
+    var endDate = addTradingDays(B.d[i], PROJ_H);
+    var fwd = [
+      { v: close * (1 + d.q90), col: '#ff5a68', label: 'P90 ' + fmt(close * (1 + d.q90)), sub: pct(d.q90), bold: true },
+      { v: close * (1 + d.q50), col: '#d7dce6', label: 'P50 ' + fmt(close * (1 + d.q50)), sub: pct(d.q50), bold: true },
+      { v: close * (1 + d.q10), col: '#2fd07a', label: 'P10 ' + fmt(close * (1 + d.q10)), sub: pct(d.q10), bold: true }
+    ];
+    var bands = [
+      { hi: close * (1 + d.q90), lo: close * (1 + d.q10), color: '#4da3ff', opacity: 0.06 },
+      { hi: close * (1 + d.q75), lo: close * (1 + d.q25), color: '#4da3ff', opacity: 0.10 }
+    ];
+    var labels = ['大跌 < −8%', '下跌 −8~−3%', '震荡 −3~+3%', '上涨 +3~8%', '大涨 > +8%'];
     var h = [];
-    h.push('<div class="card"><h2>走势推演 <span class="tag">未来 10 个交易日 · 概率来自历史条件频率</span></h2>');
-    h.push(s.join(''));
-    h.push('<div class="grid g3" style="margin-top:12px">');
-    h.push('<div class="list"><b class="up">乐观 ' + (pUp * 100).toFixed(0) + '%</b><br>' + paths[0].why + ' → ' + fmt(bull) + '（' + pct(bull / close - 1) + '）</div>');
-    h.push('<div class="list"><b>基准 ' + (pMid * 100).toFixed(0) + '%</b><br>' + paths[1].why + '，MACD ' + (isBull ? '金叉' : '空头') + '，ATR ' + fmt(f.atr) + '</div>');
-    h.push('<div class="list"><b class="down">悲观 ' + (pDn * 100).toFixed(0) + '%</b><br>' + paths[2].why + ' → ' + fmt(bear) + '（' + pct(bear / close - 1) + '）</div>');
+    h.push('<div class="card"><h2>走势推演 <span class="tag">基于「' + F[i].state + ' × ' + (macdOf().dif[i] > macdOf().dea[i] ? 'MACD 多头' : 'MACD 空头') + '」历史 ' + d.n + ' 个样本</span></h2>');
+    h.push('<div class="seg sm" id="projSeg" style="margin-bottom:10px">');
+    [10, 20, 40].forEach(function (hh) {
+      h.push('<button data-h="' + hh + '" class="' + (PROJ_H === hh ? 'on' : '') + '">' + hh + ' 个交易日</button>');
+    });
     h.push('</div>');
-    h.push('<div class="hint">三条路径的终点不是目标价，是把「当前区间 + 历史同状态分布」画出来的参照。概率是历史频率，不是预测。</div></div>');
+    h.push(priceChart({ from: from, to: i, fwdN: PROJ_H, fwd: fwd, bands: bands, ma20: true, H: 320 }));
+    h.push('<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:6px 0 14px" class="note">');
+    h.push('<span>今天 ' + B.d[i] + ' · ' + fmt(close) + '</span>');
+    h.push('<span>推演终点 ' + endDate + '（+' + PROJ_H + ' 个交易日）</span></div>');
+    h.push('<div class="grid g5" style="margin-bottom:12px">');
+    labels.forEach(function (lab, k) {
+      h.push(kv(lab, (d.p[k] * 100).toFixed(0) + '%', '', ''));
+    });
+    h.push('</div>');
+    h.push('<div class="grid g3">');
+    h.push(kv('中位（P50）', pct(d.q50), '不是 0，是历史中位数', cls(d.q50)));
+    h.push(kv('中间 50% 区间', pct(d.q25) + ' ~ ' + pct(d.q75), '四分之一到四分之三', ''));
+    h.push(kv('八成区间', pct(d.q10) + ' ~ ' + pct(d.q90), 'P10 到 P90', ''));
+    h.push('</div>');
+    h.push('<div class="hint">这是历史同状态下的收益分布，不是预测。区间比点位可靠：P50 告诉你中位数落在哪，P10~P90 告诉你八成情况的范围。</div></div>');
     return h.join('');
   }
 
@@ -2289,6 +2373,12 @@
     }
     h.push('</div>');
     el('pane-research').innerHTML = h.join('');
+    var ps = el('projSeg');
+    if (ps) ps.onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      PROJ_H = +b.getAttribute('data-h');
+      renderResearch();
+    };
   }
 
   /* ================= 渲染：新闻 ================= */
@@ -2736,6 +2826,17 @@
       var ev = i >= 0 ? evalTrade(t, i, ret) : { verdict: '—', tone: '', why: '', fwd: null };
       return { t: t, i: i, total: total, ev: ev };
     });
+
+    var mFrom = Math.max(0, idxOfDate(asc[0].d) - 15);
+    var marks = [];
+    asc.forEach(function (t) {
+      if (t.mk !== 'A') return;
+      var mi = idxOfDate(t.d);
+      if (mi >= 0) marks.push({ i: mi, price: t.px, side: t.side });
+    });
+    h.push('<div class="card"><h2>买卖点 <span class="tag">A 股 · 红=买 蓝=卖</span></h2>');
+    h.push(priceChart({ from: mFrom, to: N - 1, markers: marks, ma20: true, H: 320, padR: 24 }));
+    h.push('<div class="hint" style="margin-top:8px">共 ' + marks.length + ' 个 A 股买卖点。港股 6 笔建仓不在 A 股走势上，见下表。</div></div>');
 
     h.push('<div class="card"><h2>逐笔明细 <span class="tag">' + Math.min(rows.length, 40) + ' / ' + rows.length + '</span></h2>');
     h.push('<table><thead><tr><th>日期</th><th>方向</th><th class="num">价格</th><th class="num">股数</th><th class="num">累计盈亏</th><th>当时状态</th><th class="num">之后20日</th><th>评价</th></tr></thead><tbody>');
