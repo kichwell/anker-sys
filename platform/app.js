@@ -786,10 +786,19 @@
     return 0;
   }
 
+  function defaultSpan() {
+    if (S.tf === 'D') return 120;
+    if (S.tf === 'W') return 100;
+    if (S.tf === 'M') return 48;
+    return 0;
+  }
+
+  // 默认只显示最近一段（日K 约半年），需要更早的历史再拖或缩放
   function setRange() {
-    var a = ser();
-    VIEW.start = 0;
-    VIEW.end = a.length;
+    var a = ser(), n = a.length, span = defaultSpan();
+    if (!span || span >= n) { VIEW.start = 0; VIEW.end = n; return; }
+    VIEW.end = n;
+    VIEW.start = n - span;
   }
 
   function clampView() {
@@ -1204,13 +1213,9 @@
       s.push('<text x="' + X(x[0]).toFixed(1) + '" y="' + (HGT - 8) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + x[1] + '</text>');
     });
     s.push('</svg>');
-    var today = d.date === todayStr();
     box.innerHTML = '<div class="intra-quote"><strong class="' + cls(chg) + '">' + fmt(last) + '</strong>' +
       '<span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
       '<span class="note">昨收 ' + fmt(d.pre) + '</span></div>' +
-      '<div class="intra-meta note">' + (today ? '<span><span class="live-dot"></span>今日</span>' : '<span>最近交易日</span>') +
-      '<span>' + esc(d.date) + ' · ' + esc(d.ts) + '</span>' +
-      (avg ? '<span class="intra-avg">黄线＝均价</span>' : '') + '</div>' +
       '<div class="mini-wrap intra-chart">' + s.join('') +
       '<div class="mini-cross" aria-hidden="true"></div><div class="mini-dot" aria-hidden="true"></div>' +
       '<div class="mini-tip" aria-hidden="true"></div></div>';
