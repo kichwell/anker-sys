@@ -44,8 +44,8 @@ make serve
 在 GitHub 上新建一个仓库（**Public 即可**，因为真实持仓没有入库；GitHub Pages 对私有仓库要付费）。
 
 ```bash
-cd anker-sys
-git remote add origin https://github.com/<你的用户名>/anker-sys.git
+cd panel
+git remote add origin https://github.com/<你的用户名>/panel.git
 git branch -M main
 git push -u origin main
 ```
@@ -57,7 +57,7 @@ git push -u origin main
 约 1 分钟后访问：
 
 ```
-https://<你的用户名>.github.io/anker-sys/
+https://<你的用户名>.github.io/panel/
 ```
 
 ### 2.3 以后怎么更新

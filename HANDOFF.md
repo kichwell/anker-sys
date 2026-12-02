@@ -2,8 +2,8 @@
 
 **要交接的是仓库，不是网页。**
 
-网页（https://kichwell.github.io/anker-sys/）是构建产物，一个 200KB 的静态快照——能看、能用，但改不了。
-源码、规则、测试、数据管道都在仓库里：https://github.com/kichwell/anker-sys
+网页（https://kichwell.github.io/panel/）是构建产物，一个 200KB 的静态快照——能看、能用，但改不了。
+源码、规则、测试、数据管道都在仓库里：https://github.com/kichwell/panel
 
 ---
 
@@ -22,7 +22,7 @@
 
 ```bash
 # 1. 克隆
-git clone https://github.com/kichwell/anker-sys.git
+git clone https://github.com/kichwell/panel.git
 cd anker-sys
 
 # 2. 先读契约（这一步不能跳）
@@ -57,13 +57,13 @@ git add -A && git commit -m "..." && git push
 
 ## 四、交接话术（直接复制）
 
-> 仓库：https://github.com/kichwell/anker-sys
+> 仓库：https://github.com/kichwell/panel
 >
 > 先读根目录 `AGENTS.md`，那是硬约束（不变量、禁止事项、改动姿势）。
 > 然后跑 `make test`，确认基线全绿再动手。
 > 改完必须 `make test` 通过 + `git push`，CI 会自动再验一遍。
 >
-> 线上产物：https://kichwell.github.io/anker-sys/
+> 线上产物：https://kichwell.github.io/panel/
 
 ---
 
@@ -77,7 +77,7 @@ make check     # docs/index.html 与源码一致
 git status     # 没有未提交或误改的产物
 ```
 
-再去 https://github.com/kichwell/anker-sys/actions 看最新一次是否为绿色。
+再去 https://github.com/kichwell/panel/actions 看最新一次是否为绿色。
 
 **绿就是改好了，红就是没改好。** 这条不依赖任何人的自觉。
 
