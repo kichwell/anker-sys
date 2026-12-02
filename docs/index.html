@@ -1589,6 +1589,23 @@ details[open] summary:before{content:"▾ "}
     wrap.addEventListener('touchend', leave);
   }
 
+  var VAL_RANGE = { 1: '1y', 2: '1y' };
+  var VAL_SPANS = { '6m': 120, '1y': 250, '2y': 500 };
+
+  function sliceRange(pts, idx) {
+    var key = VAL_RANGE[idx], span = key && VAL_SPANS[key];
+    if (!span || pts.length <= span) return pts;
+    return pts.slice(pts.length - span);
+  }
+
+  function rangeSeg(idx) {
+    if (!VAL_RANGE[idx]) return '';
+    var opts = [['6m', '半年'], ['1y', '1年'], ['2y', '2年']];
+    return '<div class="seg sm" data-valrange="' + idx + '">' + opts.map(function (o) {
+      return '<button data-r="' + o[0] + '" class="' + (VAL_RANGE[idx] === o[0] ? 'on' : '') + '">' + o[1] + '</button>';
+    }).join('') + '</div>';
+  }
+
   function valCard(idx, title, tag, note, pts, unit, digits) {
     if (!pts.length) return '<div class="card"><h2>' + title + '</h2><div class="note">暂无数据</div></div>';
     var sorted = pts.map(function (p) { return p.v; }).sort(function (a, b) { return a - b; });
@@ -1596,10 +1613,12 @@ details[open] summary:before{content:"▾ "}
     var cur = pts[pts.length - 1].v;
     var rank = sorted.filter(function (x) { return x <= cur; }).length / sorted.length;
     var color = rank >= 0.7 ? 'down' : (rank <= 0.3 ? 'up' : '');
-    return '<div class="card"><h2>' + title + ' <span class="tag">' + tag + '</span></h2>' +
+    var rangeLabel = VAL_RANGE[idx] === '6m' ? '近半年' : VAL_RANGE[idx] === '2y' ? '近两年' : '近一年';
+    return '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">' +
+        '<h2 style="margin:0">' + title + ' <span class="tag">' + tag + '</span></h2>' + rangeSeg(idx) + '</div>' +
       '<div class="grid g4" style="margin-bottom:10px">' +
         kv('当前', cur.toFixed(digits) + unit, note, color) +
-        kv('当前分位', pctp(rank, 0), '历史 ' + sorted.length + ' 个样本', color) +
+        kv('当前分位', pctp(rank, 0), (VAL_RANGE[idx] ? rangeLabel : '历史') + ' ' + sorted.length + ' 个样本', color) +
         kv('30 分位', p30.toFixed(digits) + unit, '', '') +
         kv('70 分位', p70.toFixed(digits) + unit, '', '') +
       '</div>' +
@@ -1642,13 +1661,14 @@ details[open] summary:before{content:"▾ "}
         else ps.push({ d: liveDate, v: lastPs.v * scale });
       }
     }
+    var ahShown = ah, peShown = sliceRange(pe, 1), psShown = sliceRange(ps, 2);
     box.innerHTML =
-      valCard(0, 'AH 溢价', 'H 折人民币 ÷ A − 1', '负值=H 更便宜', ah, '%', 1) +
-      valCard(1, 'PE (TTM)', '股价 ÷ 每股收益', '滚动市盈率' + (LIVE.ok ? '（实时价联动）' : ''), pe, 'x', 1) +
-      valCard(2, 'PS (TTM)', '市值 ÷ 营业收入', '滚动市销率' + (LIVE.ok ? '（实时价联动）' : ''), ps, '', 2);
-    bindMini(0, ah, '%', 1);
-    bindMini(1, pe, 'x', 1);
-    bindMini(2, ps, '', 2);
+      valCard(0, 'AH 溢价', 'H 折人民币 ÷ A − 1', '负值=H 更便宜', ahShown, '%', 1) +
+      valCard(1, 'PE (TTM)', '股价 ÷ 每股收益', '滚动市盈率' + (LIVE.ok ? '（实时价联动）' : ''), peShown, 'x', 1) +
+      valCard(2, 'PS (TTM)', '市值 ÷ 营业收入', '滚动市销率' + (LIVE.ok ? '（实时价联动）' : ''), psShown, '', 2);
+    bindMini(0, ahShown, '%', 1);
+    bindMini(1, peShown, 'x', 1);
+    bindMini(2, psShown, '', 2);
   }
 
   /* ---------- 双击：当天分时 ---------- */
@@ -2779,6 +2799,20 @@ details[open] summary:before{content:"▾ "}
   setInterval(function () { if (!document.hidden && S.tab === 'news') loadNewsLive(); }, 3600000);
 
   // 暴露给外部自检
+  (function bindValRange() {
+    var pane = el('pane-market');
+    if (!pane) return;
+    pane.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-r]');
+      if (!b) return;
+      var seg = b.parentNode;
+      var idx = +seg.getAttribute('data-valrange');
+      if (!(idx in VAL_RANGE)) return;
+      VAL_RANGE[idx] = b.getAttribute('data-r');
+      renderValuation();
+    });
+  })();
+
   window.__ANKER__ = {
     parity: S.parity,
     idx: function () { return S.idx; },
