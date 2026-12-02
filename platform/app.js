@@ -2644,8 +2644,7 @@
     if (!pane) return;
     var T = DATA.trades || [];
     if (!T.length) {
-      pane.innerHTML = '<div class="card"><h2>复盘</h2><div class="note">交易明细只在本地私有版（<code>make build</code>）里构建，公开版不含。' +
-        '本地打开 platform/anker-platform.html 即可看到。</div></div>';
+      pane.innerHTML = '<div class="card"><h2>复盘</h2><div class="note">暂无成交明细。</div></div>';
       return;
     }
     var fx = S.pos.fx || 0.8526;

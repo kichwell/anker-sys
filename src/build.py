@@ -154,7 +154,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
         },
         "events": events,
         "ref": ref,
-        "trades": ([] if (public or docs) else _load_trades()),
+        "trades": _load_trades(),
         "fin": [{"d": f["date"], "q": f["qdate"], "l": f["label"], "rev": f["revenue"], "np": f["netprofit"],
                  "yr": f["yoy_rev"], "yn": f["yoy_np"], "gm": f["gross_margin"], "roe": f["roe"],
                  "eps": f["eps"], "bps": f["bps"]} for f in fin],
