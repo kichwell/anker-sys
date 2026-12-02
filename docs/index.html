@@ -173,6 +173,8 @@ details[open] summary:before{content:"▾ "}
 .list{font-size:12.5px;color:var(--tx2);line-height:1.8}
 .list b{color:var(--tx)}
 .mini-wrap{position:relative;cursor:crosshair}
+.ktip{position:absolute;pointer-events:none;background:#0c1119;border:1px solid var(--line2);border-radius:8px;padding:7px 10px;font-size:11.5px;line-height:1.5;color:var(--tx2);white-space:nowrap;opacity:0;transition:opacity .1s;z-index:9;box-shadow:0 8px 22px rgba(0,0,0,.55)}
+.ktip b{color:var(--tx)}
 .rng{position:relative;height:22px;min-width:150px}
 .rng-track{position:absolute;left:0;right:0;top:9px;height:6px;border-radius:3px;background:#141c29}
 .rng-band{position:absolute;top:1px;height:22px;border-radius:6px;background:linear-gradient(90deg,rgba(47,208,122,.55),rgba(139,150,168,.28) 50%,rgba(255,90,104,.55));border:1px solid rgba(255,255,255,.07)}
@@ -2512,6 +2514,40 @@ details[open] summary:before{content:"▾ "}
 
   /* ---------- 可复用交互图（研究/复盘，行情感） ---------- */
   var KST = {};
+  function kClear(box) {
+    var ln = box.querySelector('.kx'), dot = box.querySelector('.kd'), tp = box.querySelector('.ktip');
+    if (ln) ln.setAttribute('opacity', 0);
+    if (dot) dot.setAttribute('opacity', 0);
+    if (tp) tp.style.opacity = 0;
+  }
+  function kHover(box, cfg, e) {
+    var g = box._geo, svg = box.querySelector('svg');
+    if (!g || !svg) return;
+    var r = svg.getBoundingClientRect();
+    var W = svg.viewBox.baseVal.width || 1080;
+    var rel = (e.clientX - r.left) / r.width * W;
+    var k = Math.round(g.start + (rel - g.padL) / Math.max(1, g.cw) * (g.x1 - g.start));
+    k = Math.max(g.start, Math.min(g.end - 1, k));
+    var x = g.padL + (k - g.start) / Math.max(1, g.x1 - g.start) * g.cw;
+    var yv = g.padT + (g.hi - B.c[k]) / (g.hi - g.lo) * g.ch;
+    var ln = box.querySelector('.kx'), dot = box.querySelector('.kd'), tp = box.querySelector('.ktip');
+    if (ln) { ln.setAttribute('x1', x); ln.setAttribute('x2', x); ln.setAttribute('opacity', .5); }
+    if (dot) { dot.setAttribute('cx', x); dot.setAttribute('cy', yv); dot.setAttribute('opacity', 1); }
+    var prev = B.c[k - 1], chg = prev ? B.c[k] / prev - 1 : null;
+    var html = '<b>' + B.d[k] + '</b>　<span class="' + cls(chg) + '">' + fmt(B.c[k]) + ' ' + pct(chg, 2) + '</span>';
+    html += '<br><span class="muted">开 ' + fmt(B.o[k]) + '　高 ' + fmt(B.h[k]) + '　低 ' + fmt(B.l[k]) + '</span>';
+    html += '<br><span class="muted">状态 ' + F[k].state + '</span>';
+    (cfg.markers || []).filter(function (m) { return m.i === k; }).forEach(function (m) {
+      html += '<br><b class="' + (m.side === '买' ? 'up' : 'down') + '">' + m.side + ' ' + (m.sh || '') + ' 股 @ ' + fmt(m.price) + '</b>';
+    });
+    if (tp) {
+      tp.innerHTML = html;
+      tp.style.opacity = 1;
+      var px = x / W * r.width, py = yv / g.HGT * r.height;
+      tp.style.left = Math.max(6, Math.min(r.width - 170, px + 14)) + 'px';
+      tp.style.top = Math.max(4, Math.min(r.height - 96, py - 10)) + 'px';
+    }
+  }
   function kState(id, init) {
     return KST[id] || (KST[id] = init || { start: Math.max(0, N - 180), end: N });
   }
@@ -2526,7 +2562,8 @@ details[open] summary:before{content:"▾ "}
     if (cfg.resetView) { st.start = Math.max(0, N - span); st.end = N; cfg.resetView = false; }
     var padL = 10, padR = (cfg.fwdN ? 124 : 62), padT = 14, padB = 34;
     var W = box.clientWidth || 1080, HGT = cfg.H || 320;
-    var cw = W - padL - padR, ch = HGT - padT - padB;
+    var volH = Math.round((HGT - padT - padB) * 0.18), gapV = 6;
+    var cw = W - padL - padR, ch = HGT - padT - padB - (cfg.vol === false ? 0 : volH + gapV);
     st.end = Math.max(40, Math.min(N, st.end));
     st.start = Math.max(0, Math.min(st.end - 20, st.start));
     var start = st.start, end = st.end;
@@ -2562,9 +2599,10 @@ details[open] summary:before{content:"▾ "}
       if (d) s.push('<path d="' + d + '" fill="none" stroke="' + pair[1] + '" stroke-width="1.3" opacity=".9"/>');
     });
     // 状态色带
+    var ribbonY = (cfg.vol === false ? HGT - 18 : HGT - padB - volH - 7);
     for (k = start; k < end; k++) {
       var c2 = STATE_COLOR[F[k].state] || '#2a3446';
-      s.push('<rect x="' + X(k).toFixed(1) + '" y="' + (HGT - 18) + '" width="' + Math.max(1, cw / Math.max(1, end - start) + 0.5).toFixed(1) + '" height="3" fill="' + c2 + '"/>');
+      s.push('<rect x="' + X(k).toFixed(1) + '" y="' + ribbonY + '" width="' + Math.max(1, cw / Math.max(1, end - start) + 0.5).toFixed(1) + '" height="3" fill="' + c2 + '"/>');
     }
     (showFuture ? (cfg.bands || []) : []).forEach(function (b) {
       s.push('<polygon points="' + [X(N - 1), Y(b.hi), padL + cw, Y(b.hi), padL + cw, Y(b.lo), X(N - 1), Y(b.lo)].join(',') + '" fill="' + b.color + '" opacity="' + b.opacity + '"/>');
@@ -2590,32 +2628,21 @@ details[open] summary:before{content:"▾ "}
     });
     if (showFuture) s.push('<text x="' + (padL + cw - 18).toFixed(1) + '" y="' + (HGT - 4) + '" fill="#7ea6cc" font-size="10" text-anchor="middle">+' + fwdN + '日</text>');
     s.push('<line class="kx" x1="0" y1="' + padT + '" x2="0" y2="' + (HGT - 30) + '" stroke="#8ea0bd" stroke-dasharray="3 3" opacity="0"/>');
-    s.push('</svg>');
-    box.innerHTML = s.join('');
-    box._geo = { start: start, end: end, padL: padL, cw: cw, x1: x1 };
+    s.push('<circle class="kd" cx="0" cy="0" r="3.5" fill="#fff" opacity="0"/>');
+    s.push('</svg><div class="ktip"></div>');
+    box._geo = { start: start, end: end, padL: padL, cw: cw, x1: x1, hi: hi, lo: lo, padT: padT, ch: ch, HGT: HGT };
+    box.innerHTML = s.join('') + '';
+
     if (!box._bound) {
       box._bound = true;
+      box.style.position = 'relative';
       var drag = null;
-      if (cfg.fixed) {
-        box.style.cursor = 'default';
-        box.addEventListener('mousemove', function (e) {
-          var g = box._geo, svg = box.querySelector('svg'), ln = box.querySelector('.kx');
-          if (!g || !ln || !svg) return;
-          var r = svg.getBoundingClientRect();
-          var rel = (e.clientX - r.left) / r.width * (svg.viewBox.baseVal.width || 1080);
-          var k = Math.round(g.start + (rel - g.padL) / Math.max(1, g.cw) * (g.x1 - g.start));
-          k = Math.max(g.start, Math.min(g.end - 1, k));
-          var x = g.padL + (k - g.start) / Math.max(1, g.x1 - g.start) * g.cw;
-          ln.setAttribute('x1', x); ln.setAttribute('x2', x); ln.setAttribute('opacity', '0.55');
-        });
-        box.addEventListener('mouseleave', function () {
-          var ln = box.querySelector('.kx'); if (ln) ln.setAttribute('opacity', '0');
-        });
-        return;
-      }
-      box.onpointerdown = function (e) { drag = { x: e.clientX, s: kState(id).end, st2: kState(id).start }; box.setPointerCapture(e.pointerId); };
-      box.onpointermove = function (e) {
-        if (drag) {
+      box.addEventListener('mousemove', function (e) { if (!drag) kHover(box, cfg, e); });
+      box.addEventListener('mouseleave', function () { kClear(box); });
+      if (!cfg.fixed) {
+        box.onpointerdown = function (e) { drag = { x: e.clientX, s: kState(id).end, st2: kState(id).start }; box.setPointerCapture(e.pointerId); };
+        box.onpointermove = function (e) {
+          if (!drag) return;
           var per = (box._geo.cw) / Math.max(1, box._geo.x1 - box._geo.start);
           var shift = Math.round((e.clientX - drag.x) / per);
           if (shift) {
@@ -2625,43 +2652,31 @@ details[open] summary:before{content:"▾ "}
             kState(id).start = Math.max(0, ne - sp);
             kDraw(id, cfg);
           }
-        }
-      };
-      box.onpointerup = box.onpointercancel = function () { drag = null; };
-      box.addEventListener('mousemove', function (e) {
-        if (drag) return;
-        var g = box._geo, svg = box.querySelector('svg'), ln = box.querySelector('.kx');
-        if (!g || !ln || !svg) return;
-        var r = svg.getBoundingClientRect();
-        var rel = (e.clientX - r.left) / r.width * (svg.viewBox.baseVal.width || 1080);
-        var k = Math.round(g.start + (rel - g.padL) / Math.max(1, g.cw) * (g.x1 - g.start));
-        k = Math.max(g.start, Math.min(g.end - 1, k));
-        var x = g.padL + (k - g.start) / Math.max(1, g.x1 - g.start) * g.cw;
-        ln.setAttribute('x1', x); ln.setAttribute('x2', x); ln.setAttribute('opacity', '0.55');
-      });
-      box.addEventListener('mouseleave', function () {
-        var ln = box.querySelector('.kx'); if (ln) ln.setAttribute('opacity', '0');
-      });
-      box.addEventListener('wheel', function (e) {
-        e.preventDefault();
-        var st2 = kState(id), dx = e.deltaX || 0, dy = e.deltaY || 0;
-        if (Math.abs(dx) > Math.abs(dy) || (e.shiftKey && dy)) {
-          var raw = Math.abs(dx) > Math.abs(dy) ? dx : dy, unit = e.deltaMode === 1 ? 16 : 1;
-          var sp2 = st2.end - st2.start;
-          var per2 = Math.max(1, Math.round(sp2 * 0.03));
-          var step = Math.trunc(raw * unit / 40);
-          if (step) {
-            var d2 = step * per2;
-            st2.start = Math.max(0, Math.min(N - 20 - sp2, st2.start - d2));
-            st2.end = st2.start + sp2;
-            kDraw(id, cfg);
+        };
+        box.onpointerup = box.onpointercancel = function () { drag = null; };
+        box.addEventListener('wheel', function (e) {
+          e.preventDefault();
+          var st2 = kState(id), dx = e.deltaX || 0, dy = e.deltaY || 0;
+          if (Math.abs(dx) > Math.abs(dy) || (e.shiftKey && dy)) {
+            var raw = Math.abs(dx) > Math.abs(dy) ? dx : dy, unit = e.deltaMode === 1 ? 16 : 1;
+            var sp2 = st2.end - st2.start;
+            var per2 = Math.max(1, Math.round(sp2 * 0.03));
+            var step = Math.trunc(raw * unit / 40);
+            if (step) {
+              var d2 = step * per2;
+              st2.start = Math.max(0, Math.min(N - 20 - sp2, st2.start - d2));
+              st2.end = st2.start + sp2;
+              kDraw(id, cfg);
+            }
+            return;
           }
-          return;
-        }
-        var spn = st2.end - st2.start, nsp = Math.round(spn * (dy > 0 ? 1.18 : 0.85));
-        nsp = Math.max(30, Math.min(N, nsp));
-        if (nsp !== spn) { st2.start = Math.max(0, st2.end - nsp); kDraw(id, cfg); }
-      }, { passive: false });
+          var spn = st2.end - st2.start, nsp = Math.round(spn * (dy > 0 ? 1.18 : 0.85));
+          nsp = Math.max(30, Math.min(N, nsp));
+          if (nsp !== spn) { st2.start = Math.max(0, st2.end - nsp); kDraw(id, cfg); }
+        }, { passive: false });
+      } else {
+        box.style.cursor = 'crosshair';
+      }
     }
   }
 
