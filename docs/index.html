@@ -2512,19 +2512,27 @@ details[open] summary:before{content:"▾ "}
 
   /* ---------- 可复用交互图（研究/复盘，行情感） ---------- */
   var KST = {};
-  function kState(id) { return KST[id] || (KST[id] = { span: 180, end: N }); }
+  function kState(id, init) {
+    return KST[id] || (KST[id] = init || { start: Math.max(0, N - 180), end: N });
+  }
 
   function kDraw(id, cfg) {
     var box = el(id); if (!box) return;
-    var st = kState(id);
+    var fwdN = cfg.fwdN || 0;
+    var span = cfg.span || 180;
+    var st = kState(id, cfg.fixed
+      ? { start: Math.max(0, N - 130), end: N }
+      : { start: Math.max(0, N - span), end: N });
+    if (cfg.resetView) { st.start = Math.max(0, N - span); st.end = N; cfg.resetView = false; }
     var padL = 10, padR = (cfg.fwdN ? 124 : 62), padT = 14, padB = 34;
     var W = box.clientWidth || 1080, HGT = cfg.H || 320;
     var cw = W - padL - padR, ch = HGT - padT - padB;
-    var fwdN = cfg.fwdN || 0;
-    var start = Math.max(0, Math.min(N - 20, st.end - st.span));
-    var end = Math.min(N, start + st.span);
-    var futEnd = N - 1 + fwdN;
-    var x0 = end - 1, x1 = futEnd <= x0 ? x0 + 1 : futEnd;
+    st.end = Math.max(40, Math.min(N, st.end));
+    st.start = Math.max(0, Math.min(st.end - 20, st.start));
+    var start = st.start, end = st.end;
+    var showFuture = fwdN > 0 && end >= N;
+    var x1 = showFuture ? (N - 1 + fwdN) : (end - 1);
+    if (x1 <= start) x1 = start + 1;
     var lo = Infinity, hi = -Infinity, k;
     for (k = start; k < end; k++) { lo = Math.min(lo, B.l[k]); hi = Math.max(hi, B.h[k]); }
     (cfg.fwd || []).forEach(function (p) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v); });
@@ -2558,10 +2566,10 @@ details[open] summary:before{content:"▾ "}
       var c2 = STATE_COLOR[F[k].state] || '#2a3446';
       s.push('<rect x="' + X(k).toFixed(1) + '" y="' + (HGT - 18) + '" width="' + Math.max(1, cw / Math.max(1, end - start) + 0.5).toFixed(1) + '" height="3" fill="' + c2 + '"/>');
     }
-    (cfg.bands || []).forEach(function (b) {
+    (showFuture ? (cfg.bands || []) : []).forEach(function (b) {
       s.push('<polygon points="' + [X(N - 1), Y(b.hi), padL + cw, Y(b.hi), padL + cw, Y(b.lo), X(N - 1), Y(b.lo)].join(',') + '" fill="' + b.color + '" opacity="' + b.opacity + '"/>');
     });
-    (cfg.fwd || []).forEach(function (p) {
+    (showFuture ? (cfg.fwd || []) : []).forEach(function (p) {
       var fx0 = X(N - 1), fx1 = padL + cw, fy0 = Y(B.c[N - 1]), fy1 = Y(p.v);
       s.push('<path d="M' + fx0.toFixed(1) + ',' + fy0.toFixed(1) + ' Q' + ((fx0 + fx1) / 2).toFixed(1) + ',' + ((fy0 + fy1) / 2).toFixed(1) + ' ' + fx1.toFixed(1) + ',' + fy1.toFixed(1) + '" fill="none" stroke="' + p.col + '" stroke-width="' + (p.bold ? 1.8 : 1.2) + '" stroke-dasharray="5 4"/>');
       s.push('<circle cx="' + fx1.toFixed(1) + '" cy="' + fy1.toFixed(1) + '" r="3" fill="' + p.col + '"/>');
@@ -2580,7 +2588,7 @@ details[open] summary:before{content:"▾ "}
       var tx = Math.max(padL + 18, Math.min(padL + cw - 18, X(k)));
       s.push('<text x="' + tx.toFixed(1) + '" y="' + (HGT - 4) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + B.d[k].slice(2) + '</text>');
     });
-    if (fwdN) s.push('<text x="' + (padL + cw - 18).toFixed(1) + '" y="' + (HGT - 4) + '" fill="#7ea6cc" font-size="10" text-anchor="middle">+' + fwdN + '日</text>');
+    if (showFuture) s.push('<text x="' + (padL + cw - 18).toFixed(1) + '" y="' + (HGT - 4) + '" fill="#7ea6cc" font-size="10" text-anchor="middle">+' + fwdN + '日</text>');
     s.push('<line class="kx" x1="0" y1="' + padT + '" x2="0" y2="' + (HGT - 30) + '" stroke="#8ea0bd" stroke-dasharray="3 3" opacity="0"/>');
     s.push('</svg>');
     box.innerHTML = s.join('');
@@ -2588,12 +2596,35 @@ details[open] summary:before{content:"▾ "}
     if (!box._bound) {
       box._bound = true;
       var drag = null;
-      box.onpointerdown = function (e) { drag = { x: e.clientX, s: kState(id).end }; box.setPointerCapture(e.pointerId); };
+      if (cfg.fixed) {
+        box.style.cursor = 'default';
+        box.addEventListener('mousemove', function (e) {
+          var g = box._geo, svg = box.querySelector('svg'), ln = box.querySelector('.kx');
+          if (!g || !ln || !svg) return;
+          var r = svg.getBoundingClientRect();
+          var rel = (e.clientX - r.left) / r.width * (svg.viewBox.baseVal.width || 1080);
+          var k = Math.round(g.start + (rel - g.padL) / Math.max(1, g.cw) * (g.x1 - g.start));
+          k = Math.max(g.start, Math.min(g.end - 1, k));
+          var x = g.padL + (k - g.start) / Math.max(1, g.x1 - g.start) * g.cw;
+          ln.setAttribute('x1', x); ln.setAttribute('x2', x); ln.setAttribute('opacity', '0.55');
+        });
+        box.addEventListener('mouseleave', function () {
+          var ln = box.querySelector('.kx'); if (ln) ln.setAttribute('opacity', '0');
+        });
+        return;
+      }
+      box.onpointerdown = function (e) { drag = { x: e.clientX, s: kState(id).end, st2: kState(id).start }; box.setPointerCapture(e.pointerId); };
       box.onpointermove = function (e) {
         if (drag) {
           var per = (box._geo.cw) / Math.max(1, box._geo.x1 - box._geo.start);
           var shift = Math.round((e.clientX - drag.x) / per);
-          if (shift) { kState(id).end = Math.max(20, Math.min(N, drag.s - shift)); kDraw(id, cfg); }
+          if (shift) {
+            var sp = drag.s - drag.st2;
+            var ne = Math.max(20, Math.min(N, drag.s - shift));
+            kState(id).end = ne;
+            kState(id).start = Math.max(0, ne - sp);
+            kDraw(id, cfg);
+          }
         }
       };
       box.onpointerup = box.onpointercancel = function () { drag = null; };
@@ -2616,14 +2647,20 @@ details[open] summary:before{content:"▾ "}
         var st2 = kState(id), dx = e.deltaX || 0, dy = e.deltaY || 0;
         if (Math.abs(dx) > Math.abs(dy) || (e.shiftKey && dy)) {
           var raw = Math.abs(dx) > Math.abs(dy) ? dx : dy, unit = e.deltaMode === 1 ? 16 : 1;
-          var per2 = Math.max(1, Math.round(st2.span * 0.03));
+          var sp2 = st2.end - st2.start;
+          var per2 = Math.max(1, Math.round(sp2 * 0.03));
           var step = Math.trunc(raw * unit / 40);
-          if (step) { st2.end = Math.max(20, Math.min(N, st2.end - step * per2)); kDraw(id, cfg); }
+          if (step) {
+            var d2 = step * per2;
+            st2.start = Math.max(0, Math.min(N - 20 - sp2, st2.start - d2));
+            st2.end = st2.start + sp2;
+            kDraw(id, cfg);
+          }
           return;
         }
-        var span = st2.span, ns = Math.round(span * (dy > 0 ? 1.18 : 0.85));
-        ns = Math.max(30, Math.min(N, ns));
-        if (ns !== span) { st2.span = ns; st2.end = Math.min(N, st2.end); kDraw(id, cfg); }
+        var spn = st2.end - st2.start, nsp = Math.round(spn * (dy > 0 ? 1.18 : 0.85));
+        nsp = Math.max(30, Math.min(N, nsp));
+        if (nsp !== spn) { st2.start = Math.max(0, st2.end - nsp); kDraw(id, cfg); }
       }, { passive: false });
     }
   }
@@ -2762,7 +2799,7 @@ details[open] summary:before{content:"▾ "}
     }
     h.push('</div>');
     el('pane-research').innerHTML = h.join('');
-    kDraw('projChart', PROJ_CFG || {});
+    kDraw('projChart', Object.assign({}, PROJ_CFG || {}, { fixed: true }));
     var ps = el('projSeg');
     if (ps) ps.onclick = function (e) {
       var b = e.target.closest('button'); if (!b) return;
@@ -3252,6 +3289,10 @@ details[open] summary:before{content:"▾ "}
       '「之后20日」是这笔成交后 20 个交易日的涨跌——卖后跌=卖对，买后涨=买对。评价只做归因，不是打分。</div></div>');
 
     pane.innerHTML = h.join('');
+    if (!KST.reviewChart) {
+      var firstIdx = idxOfDate(asc[0].d);
+      KST.reviewChart = { start: Math.max(0, firstIdx - 130), end: N };
+    }
     kDraw('reviewChart', { markers: marks, H: 320 });
   }
 
@@ -3401,6 +3442,8 @@ details[open] summary:before{content:"▾ "}
     idx: function () { return S.idx; },
     decide: function (i) { return decide(i || S.idx); },
     chart: function () { return { view: JSON.parse(JSON.stringify(VIEW)), sc: SC, meas: MEAS }; },
+    kst: KST,
+    kdraw: kDraw,
     demoMeasure: function (a, b) { MEAS = { anchor: a, cur: b }; S.idx = b; renderChart(true); paintCursor(); }
   };
 
