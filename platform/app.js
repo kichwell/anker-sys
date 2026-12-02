@@ -2333,7 +2333,8 @@
     sf.forEach(function (r) {
       h.push('<tr><td>' + r.state + '</td><td class="num">' + r.n + '</td><td class="num ' + cls(r.mean) + '">' + pct(r.mean) + '</td><td class="num">' + pct(r.median) + '</td><td class="num">' + pctp(r.hit, 0) + '</td><td class="num muted">' + pct(r.p25) + '</td><td class="num muted">' + pct(r.p75) + '</td></tr>');
     });
-    h.push('</tbody></table><div class="hint">最好的状态也只有 +3.5%，说明技术状态几乎没有预测力 —— 所以系统管仓位，不管方向。</div></div>');
+    h.push('</tbody></table><div class="hint">P25 / P75＝把历史样本的 20 日收益从小到大排队，取 25% 和 75% 位置的值：P25 表示四分之一的情况比它更差，P75 表示四分之一的情况比它更好。两者之间＝中间一半的样本，也就是「常态范围」。' +
+      '均值会被极端值拉偏，中位和 P25~P75 更能代表通常会发生什么 —— 而它们全都很宽，说明技术状态几乎没有预测力，所以系统只管仓位、不管方向。</div></div>');
 
     h.push('<div class="card"><h2>历史 +20% 波段：到顶之后</h2><div class="grid g4" style="margin-bottom:14px">');
     h.push(kv('样本', es.n + ' 段', '平均涨幅 ' + pct(es.avg_gain), ''));
