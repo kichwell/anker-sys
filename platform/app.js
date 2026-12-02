@@ -1049,7 +1049,20 @@
       e.stopPropagation();
       var a = ser();
       var span = VIEW.end - VIEW.start;
-      var dir = (e.deltaY || e.deltaX) > 0 ? 1 : -1;   // 向下 = 缩小
+      var dx = e.deltaX || 0, dy = e.deltaY || 0;
+      // 水平滚动（MX Master 拇指滚轮 / 触控板横滑）= 平移时间轴，不缩放
+      if (Math.abs(dx) > Math.abs(dy)) {
+        var step = Math.round(dx / 100 * Math.max(1, span * 0.08));
+        if (!step) return;
+        var ns = Math.max(0, Math.min(a.length - span, VIEW.start + step));
+        if (ns === VIEW.start) return;
+        VIEW.start = ns;
+        VIEW.end = ns + span;
+        renderChart(true);
+        paintCursor();
+        return;
+      }
+      var dir = dy > 0 ? 1 : -1;   // 向下 = 缩小
       var newSpan = Math.round(span * (1 + 0.18 * dir));
       newSpan = Math.max(20, Math.min(a.length, newSpan));
       if (newSpan === span) return;                     // 已经到边界，只吞掉事件不重绘
@@ -2631,6 +2644,21 @@
         var after = VIEW.end - VIEW.start;
         setRange(); renderChart(false);
         return !notCanceled && after < before;
+      } catch (e) { return false; }
+    })(), '');
+    ok('水平滚轮平移而不缩放', (function () {
+      try {
+        S.tf = 'D'; S.market = 'A'; setRange(); renderChart(false);
+        var wrap = el('chartWrap'), r = wrap.getBoundingClientRect();
+        var span0 = VIEW.end - VIEW.start, start0 = VIEW.start;
+        var ev = new WheelEvent('wheel', { deltaX: -240, deltaY: 0, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true });
+        wrap.dispatchEvent(ev);
+        var movedBack = VIEW.start < start0 && (VIEW.end - VIEW.start) === span0;
+        var ev2 = new WheelEvent('wheel', { deltaX: 240, deltaY: 0, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true });
+        wrap.dispatchEvent(ev2);
+        var movedForward = VIEW.start > start0 - 1 && (VIEW.end - VIEW.start) === span0;
+        setRange(); renderChart(false);
+        return movedBack && movedForward;
       } catch (e) { return false; }
     })(), '');
     ok('拖动可平移多根K线', (function () {
