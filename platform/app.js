@@ -2093,8 +2093,125 @@
   }
 
   /* ================= 渲染：研究 ================= */
+  /* ---------- MACD（仅研究展示，不参与决策） ---------- */
+  var MACD_CACHE = null;
+  function emaSeries(arr, n) {
+    var k = 2 / (n + 1), out = [], prev = null;
+    for (var i = 0; i < arr.length; i++) {
+      prev = prev == null ? arr[i] : arr[i] * k + prev * (1 - k);
+      out.push(prev);
+    }
+    return out;
+  }
+  function macdOf() {
+    if (MACD_CACHE) return MACD_CACHE;
+    var c = B.c, e12 = emaSeries(c, 12), e26 = emaSeries(c, 26);
+    var dif = c.map(function (_, i) { return e12[i] - e26[i]; });
+    var dea = emaSeries(dif, 9);
+    var hist = dif.map(function (v, i) { return 2 * (v - dea[i]); });
+    MACD_CACHE = { dif: dif, dea: dea, hist: hist };
+    return MACD_CACHE;
+  }
+
+  function macdChart(len) {
+    var m = macdOf(), a = B.d, N0 = N;
+    var from = Math.max(0, N0 - len);
+    var dif = m.dif.slice(from), dea = m.dea.slice(from), hist = m.hist.slice(from);
+    var W = 1080, HGT = 190, padL = 40, padR = 14, padT = 14, padB = 22;
+    var cw = W - padL - padR, ch = HGT - padT - padB, n = dif.length;
+    var mx = 0;
+    dif.concat(dea).concat(hist).forEach(function (v) { mx = Math.max(mx, Math.abs(v)); });
+    mx = mx * 1.1 || 1;
+    function X(k) { return padL + k / Math.max(1, n - 1) * cw; }
+    function Y(v) { return padT + (mx - v) / (2 * mx) * ch; }
+    var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
+    s.push('<line x1="' + padL + '" y1="' + Y(0) + '" x2="' + (padL + cw) + '" y2="' + Y(0) + '" stroke="#2a3446"/>');
+    s.push('<text x="' + (padL - 6) + '" y="' + (Y(0) + 4) + '" fill="#5f6b80" font-size="10" text-anchor="end">0</text>');
+    var bw = Math.max(1.5, cw / n * 0.55);
+    hist.forEach(function (v, k) {
+      s.push('<rect x="' + (X(k) - bw / 2).toFixed(1) + '" y="' + Math.min(Y(0), Y(v)).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, Math.abs(Y(v) - Y(0))).toFixed(1) + '" fill="' + (v >= 0 ? '#ff5a68' : '#2fd07a') + '" opacity=".55"/>');
+    });
+    [['#22d3ee', dif], ['#ffb020', dea]].forEach(function (pair) {
+      var d = pair[1].map(function (v, k) { return (k ? 'L' : 'M') + X(k).toFixed(1) + ',' + Y(v).toFixed(1); }).join('');
+      s.push('<path d="' + d + '" fill="none" stroke="' + pair[0] + '" stroke-width="1.5"/>');
+    });
+    [0, Math.floor(n / 2), n - 1].forEach(function (k) {
+      var tx = Math.max(padL + 16, Math.min(padL + cw - 16, X(k)));
+      s.push('<text x="' + tx.toFixed(1) + '" y="' + (HGT - 6) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + a[from + k].slice(2) + '</text>');
+    });
+    s.push('</svg>');
+    return s.join('');
+  }
+
+  function bucketStats(horizon, th) {
+    var m = macdOf(), c = B.c;
+    var cur = N - 1;
+    var curState = F[cur].state;
+    var curBull = m.dif[cur] > m.dea[cur];
+    function keyOf(i) { return F[i].state + '|' + (m.dif[i] > m.dea[i] ? 1 : 0); }
+    var key = curState + '|' + (curBull ? 1 : 0);
+    var hit = [], all = [];
+    for (var i = 0; i + horizon < N; i++) {
+      var r = c[i + horizon] / c[i] - 1;
+      all.push(r);
+      if (keyOf(i) === key) hit.push(r);
+    }
+    function summarize(arr) {
+      if (!arr.length) return null;
+      var up = arr.filter(function (x) { return x > th; }).length;
+      var down = arr.filter(function (x) { return x < -th; }).length;
+      var mid = arr.length - up - down;
+      var sorted = arr.slice().sort(function (a, b) { return a - b; });
+      return { n: arr.length, up: up / arr.length, mid: mid / arr.length, down: down / arr.length,
+        med: sorted[Math.floor(sorted.length / 2)] };
+    }
+    return { cur: summarize(hit), base: summarize(all), horizon: horizon, th: th };
+  }
+
+  function macdCard() {
+    var m = macdOf(), i = N - 1;
+    var dif = m.dif[i], dea = m.dea[i], hist = m.hist[i];
+    var bull = dif > dea;
+    var cross = '—';
+    for (var k = i; k > 0; k--) {
+      var wasBull = m.dif[k - 1] > m.dea[k - 1];
+      if (wasBull !== bull) { cross = B.d[k] + (bull ? ' 金叉' : ' 死叉'); break; }
+    }
+    var st = bucketStats(10, 0.03);
+    var h = [];
+    h.push('<div class="card"><h2>MACD (12,26,9) <span class="tag">研究用 · 不参与决策</span></h2>');
+    h.push('<div class="grid g4" style="margin-bottom:10px">');
+    h.push(kv('DIF', dif.toFixed(2), '快线', cls(dif)));
+    h.push(kv('DEA', dea.toFixed(2), '慢线', cls(dea)));
+    h.push(kv('柱 (HIST)', hist.toFixed(2), hist >= 0 ? '红柱（多头）' : '绿柱（空头）', cls(hist)));
+    h.push(kv(bull ? '多头' : '空头', cross, bull ? 'DIF 在 DEA 之上' : 'DIF 在 DEA 之下', bull ? 'up' : 'down'));
+    h.push('</div>');
+    h.push(macdChart(150));
+    h.push('</div>');
+
+    h.push('<div class="card"><h2>未来 10 个交易日方向 <span class="tag">历史条件频率，不是预测</span></h2>');
+    if (!st.cur) {
+      h.push('<div class="note">当前条件（' + F[i].state + ' + ' + (bull ? 'MACD 多头' : 'MACD 空头') + '）历史上没有足够样本。</div></div>');
+    } else {
+      h.push('<div class="note" style="margin-bottom:12px">当前条件：<b>' + F[i].state + '</b> × <b>' + (bull ? 'MACD 多头' : 'MACD 空头') + '</b>，历史上出现过 <b>' + st.cur.n + '</b> 天。阈值 ±3%。</div>');
+      [['上涨 > +3%', st.cur.up, '#ff5a68'], ['震荡 ±3%', st.cur.mid, '#8b95a8'], ['下跌 < −3%', st.cur.down, '#2fd07a']].forEach(function (row) {
+        h.push('<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">');
+        h.push('<span style="width:96px;font-size:12px">' + row[0] + '</span>');
+        h.push('<span style="flex:1;background:#131a26;border-radius:6px;height:10px;overflow:hidden"><i style="display:block;height:100%;width:' + (row[1] * 100).toFixed(0) + '%;background:' + row[2] + '"></i></span>');
+        h.push('<b style="width:54px;text-align:right;font-size:13px">' + (row[1] * 100).toFixed(0) + '%</b></div>');
+      });
+      h.push('<div class="grid g3" style="margin-top:12px">');
+      h.push(kv('中位数', pct(st.cur.med), '10 个交易日后', cls(st.cur.med)));
+      h.push(kv('全历史基准', (st.base.up * 100).toFixed(0) + '% 上涨', '中位 ' + pct(st.base.med), ''));
+      h.push(kv('相对基准', ((st.cur.up - st.base.up) * 100).toFixed(0) + 'pp', '上涨概率差', (st.cur.up - st.base.up) >= 0 ? 'up' : 'down'));
+      h.push('</div></div>');
+    }
+    return h.join('');
+  }
+
   function renderResearch() {
     var sf = RES.stateForward, es = RES.episodeSummary, rp = RES.replay, h = [];
+    h.push(macdCard());
     h.push('<div class="card"><h2>状态 → 未来 20 日收益</h2>');
     h.push('<table><thead><tr><th>状态</th><th class="num">样本</th><th class="num">均值</th><th class="num">中位</th><th class="num">胜率</th><th class="num">P25</th><th class="num">P75</th></tr></thead><tbody>');
     sf.forEach(function (r) {
