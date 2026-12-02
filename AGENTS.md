@@ -72,6 +72,7 @@ config/
   position.example.json  # 空模板（入库）
   position.json   # 真实持仓（gitignore）
 
+config/trades.csv # 真实成交明细（gitignore，只进私有版构建）
 docs/index.html   # GitHub Pages 发布快照（含真实持仓，主人已授权公开）
 scripts/          # build.sh / selftest.sh
 ```

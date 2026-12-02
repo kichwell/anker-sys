@@ -2168,50 +2168,72 @@
     return { cur: summarize(hit), base: summarize(all), horizon: horizon, th: th };
   }
 
-  function macdCard() {
-    var m = macdOf(), i = N - 1;
-    var dif = m.dif[i], dea = m.dea[i], hist = m.hist[i];
-    var bull = dif > dea;
-    var cross = '—';
-    for (var k = i; k > 0; k--) {
-      var wasBull = m.dif[k - 1] > m.dea[k - 1];
-      if (wasBull !== bull) { cross = B.d[k] + (bull ? ' 金叉' : ' 死叉'); break; }
-    }
+  function projectionCard() {
+    var i = N - 1, f = F[i], close = B.c[i];
+    var lo20 = Infinity, hi20 = 0, k;
+    for (k = Math.max(0, N - 20); k < N; k++) { lo20 = Math.min(lo20, B.l[k]); hi20 = Math.max(hi20, B.h[k]); }
+    var span = Math.max(0.01, hi20 - lo20);
+    var bull = hi20 + span * 0.5, bear = lo20 - span * 0.5, base = close;
     var st = bucketStats(10, 0.03);
-    var h = [];
-    h.push('<div class="card"><h2>MACD (12,26,9) <span class="tag">研究用 · 不参与决策</span></h2>');
-    h.push('<div class="grid g4" style="margin-bottom:10px">');
-    h.push(kv('DIF', dif.toFixed(2), '快线', cls(dif)));
-    h.push(kv('DEA', dea.toFixed(2), '慢线', cls(dea)));
-    h.push(kv('柱 (HIST)', hist.toFixed(2), hist >= 0 ? '红柱（多头）' : '绿柱（空头）', cls(hist)));
-    h.push(kv(bull ? '多头' : '空头', cross, bull ? 'DIF 在 DEA 之上' : 'DIF 在 DEA 之下', bull ? 'up' : 'down'));
-    h.push('</div>');
-    h.push(macdChart(150));
-    h.push('</div>');
+    var pUp = st.cur ? st.cur.up : 1 / 3, pMid = st.cur ? st.cur.mid : 1 / 3, pDn = st.cur ? st.cur.down : 1 / 3;
+    var m = macdOf(), isBull = m.dif[i] > m.dea[i];
 
-    h.push('<div class="card"><h2>未来 10 个交易日方向 <span class="tag">历史条件频率，不是预测</span></h2>');
-    if (!st.cur) {
-      h.push('<div class="note">当前条件（' + F[i].state + ' + ' + (bull ? 'MACD 多头' : 'MACD 空头') + '）历史上没有足够样本。</div></div>');
-    } else {
-      h.push('<div class="note" style="margin-bottom:12px">当前条件：<b>' + F[i].state + '</b> × <b>' + (bull ? 'MACD 多头' : 'MACD 空头') + '</b>，历史上出现过 <b>' + st.cur.n + '</b> 天。阈值 ±3%。</div>');
-      [['上涨 > +3%', st.cur.up, '#ff5a68'], ['震荡 ±3%', st.cur.mid, '#8b95a8'], ['下跌 < −3%', st.cur.down, '#2fd07a']].forEach(function (row) {
-        h.push('<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">');
-        h.push('<span style="width:96px;font-size:12px">' + row[0] + '</span>');
-        h.push('<span style="flex:1;background:#131a26;border-radius:6px;height:10px;overflow:hidden"><i style="display:block;height:100%;width:' + (row[1] * 100).toFixed(0) + '%;background:' + row[2] + '"></i></span>');
-        h.push('<b style="width:54px;text-align:right;font-size:13px">' + (row[1] * 100).toFixed(0) + '%</b></div>');
-      });
-      h.push('<div class="grid g3" style="margin-top:12px">');
-      h.push(kv('中位数', pct(st.cur.med), '10 个交易日后', cls(st.cur.med)));
-      h.push(kv('全历史基准', (st.base.up * 100).toFixed(0) + '% 上涨', '中位 ' + pct(st.base.med), ''));
-      h.push(kv('相对基准', ((st.cur.up - st.base.up) * 100).toFixed(0) + 'pp', '上涨概率差', (st.cur.up - st.base.up) >= 0 ? 'up' : 'down'));
-      h.push('</div></div>');
+    var from = Math.max(0, N - 130);
+    var histN = N - from, FWD = 10, total = histN + FWD;
+    var W = 1080, HGT = 300, padL = 6, padR = 128, padT = 16, padB = 26;
+    var cw = W - padL - padR, ch = HGT - padT - padB;
+    var yMin = Math.min(bear, B.l[from]), yMax = Math.max(bull, B.h[from]);
+    var yPad = (yMax - yMin) * 0.06; yMin -= yPad; yMax += yPad;
+    function X(k) { return padL + k / (total - 1) * cw; }
+    function Y(v) { return padT + (yMax - v) / (yMax - yMin) * ch; }
+
+    var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" preserveAspectRatio="none" style="width:100%;height:' + HGT + 'px;display:block">'];
+    var bw = Math.max(1.5, cw / total * 0.6);
+    for (k = from; k < N; k++) {
+      var up = B.c[k] >= B.o[k], col = up ? '#ff5a68' : '#2fd07a';
+      var xx = X(k - from);
+      s.push('<line x1="' + xx.toFixed(1) + '" y1="' + Y(B.h[k]).toFixed(1) + '" x2="' + xx.toFixed(1) + '" y2="' + Y(B.l[k]).toFixed(1) + '" stroke="' + col + '" stroke-width="1"/>');
+      var y1 = Y(Math.max(B.o[k], B.c[k])), y2 = Y(Math.min(B.o[k], B.c[k]));
+      s.push('<rect x="' + (xx - bw / 2).toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, y2 - y1).toFixed(1) + '" fill="' + col + '"/>');
     }
+    // 分界线
+    var xNow = X(histN - 1);
+    s.push('<line x1="' + xNow.toFixed(1) + '" y1="' + padT + '" x2="' + xNow.toFixed(1) + '" y2="' + (padT + ch) + '" stroke="#4d7fb0" stroke-dasharray="4 4" opacity=".7"/>');
+    s.push('<text x="' + (xNow + 6).toFixed(1) + '" y="' + (padT + 12) + '" fill="#7ea6cc" font-size="10">今天</text>');
+    // 三条推演路径
+    var paths = [
+      { v: bull, p: pUp, col: '#ff5a68', name: '乐观', why: '站上 20 日高 ' + fmt(hi20) + '，打开上行空间' },
+      { v: base, p: pMid, col: '#8b95a8', name: '基准', why: '在 ' + fmt(lo20) + '–' + fmt(hi20) + ' 区间震荡' },
+      { v: bear, p: pDn, col: '#2fd07a', name: '悲观', why: '跌破 20 日低 ' + fmt(lo20) + '，下一支撑' }
+    ];
+    var y0 = Y(close);
+    paths.forEach(function (p2, idx) {
+      var x0 = xNow, x1 = X(total - 1);
+      var y1 = Y(p2.v);
+      var mx = (x0 + x1) / 2, my = idx === 1 ? y0 : (y0 * 0.55 + y1 * 0.45);
+      s.push('<path d="M' + x0.toFixed(1) + ',' + y0.toFixed(1) + ' Q' + mx.toFixed(1) + ',' + my.toFixed(1) + ' ' + x1.toFixed(1) + ',' + y1.toFixed(1) + '" fill="none" stroke="' + p2.col + '" stroke-width="2" stroke-dasharray="5 4"/>');
+      s.push('<circle cx="' + x1.toFixed(1) + '" cy="' + y1.toFixed(1) + '" r="3.5" fill="' + p2.col + '"/>');
+      s.push('<text x="' + (x1 + 8).toFixed(1) + '" y="' + (y1 - 2).toFixed(1) + '" fill="' + p2.col + '" font-size="11" font-weight="600">' + p2.name + ' ' + fmt(p2.v) + '</text>');
+      s.push('<text x="' + (x1 + 8).toFixed(1) + '" y="' + (y1 + 11).toFixed(1) + '" fill="#7f8a9e" font-size="10">' + pct(p2.v / close - 1) + ' ｜ ' + (p2.p * 100).toFixed(0) + '%</text>');
+    });
+    s.push('<text x="' + padL + '" y="' + (HGT - 8) + '" fill="#5f6b80" font-size="10">近 ' + histN + ' 根日K</text>');
+    s.push('</svg>');
+
+    var h = [];
+    h.push('<div class="card"><h2>走势推演 <span class="tag">未来 10 个交易日 · 概率来自历史条件频率</span></h2>');
+    h.push(s.join(''));
+    h.push('<div class="grid g3" style="margin-top:12px">');
+    h.push('<div class="list"><b class="up">乐观 ' + (pUp * 100).toFixed(0) + '%</b><br>' + paths[0].why + ' → ' + fmt(bull) + '（' + pct(bull / close - 1) + '）</div>');
+    h.push('<div class="list"><b>基准 ' + (pMid * 100).toFixed(0) + '%</b><br>' + paths[1].why + '，MACD ' + (isBull ? '金叉' : '空头') + '，ATR ' + fmt(f.atr) + '</div>');
+    h.push('<div class="list"><b class="down">悲观 ' + (pDn * 100).toFixed(0) + '%</b><br>' + paths[2].why + ' → ' + fmt(bear) + '（' + pct(bear / close - 1) + '）</div>');
+    h.push('</div>');
+    h.push('<div class="hint">三条路径的终点不是目标价，是把「当前区间 + 历史同状态分布」画出来的参照。概率是历史频率，不是预测。</div></div>');
     return h.join('');
   }
 
   function renderResearch() {
     var sf = RES.stateForward, es = RES.episodeSummary, rp = RES.replay, h = [];
-    h.push(macdCard());
+    h.push(projectionCard());
     h.push('<div class="card"><h2>状态 → 未来 20 日收益</h2>');
     h.push('<table><thead><tr><th>状态</th><th class="num">样本</th><th class="num">均值</th><th class="num">中位</th><th class="num">胜率</th><th class="num">P25</th><th class="num">P75</th></tr></thead><tbody>');
     sf.forEach(function (r) {
@@ -2555,6 +2577,137 @@
     return h.join('');
   }
 
+  /* ================= 渲染：复盘 ================= */
+  function idxOfDate(d) {
+    var lo = 0, hi = N - 1, ans = -1;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (B.d[mid] <= d) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return ans;
+  }
+
+  function fifoStats(T, mk) {
+    var lots = [], closes = [];
+    T.filter(function (t) { return t.mk === mk; }).forEach(function (t) {
+      if (t.side === '买') { lots.push([t.d, t.sh, t.px]); return; }
+      var need = t.sh;
+      while (need > 0 && lots.length) {
+        var l = lots[0], take = Math.min(need, l[1]);
+        closes.push({ open: l[0], close: t.d, sh: take, pnl: (t.px - l[2]) * take, ret: t.px / l[2] - 1 });
+        l[1] -= take; need -= take;
+        if (l[1] === 0) lots.shift();
+      }
+    });
+    var win = closes.filter(function (c) { return c.pnl > 0; });
+    var lose = closes.filter(function (c) { return c.pnl <= 0; });
+    function days(c) { return Math.max(0, Math.round((Date.parse(c.close) - Date.parse(c.open)) / 864e5)); }
+    function avg(a) { return a.length ? a.reduce(function (x, c) { return x + days(c); }, 0) / a.length : 0; }
+    var gain = win.reduce(function (x, c) { return x + c.pnl; }, 0);
+    var loss = Math.abs(lose.reduce(function (x, c) { return x + c.pnl; }, 0));
+    return {
+      n: closes.length, win: win.length, lose: lose.length,
+      rate: closes.length ? win.length / closes.length : 0,
+      pf: loss ? gain / loss : 0,
+      gain: gain, loss: loss, realized: gain - loss,
+      holdWin: avg(win), holdLose: avg(lose), holdAll: avg(closes)
+    };
+  }
+
+  function avgCostStats(T, mk) {
+    var pos = 0, avg = 0, realized = 0;
+    T.filter(function (t) { return t.mk === mk; }).forEach(function (t) {
+      if (t.side === '买') {
+        avg = (avg * pos + t.sh * t.px) / (pos + t.sh);
+        pos += t.sh;
+      } else {
+        var sell = Math.min(t.sh, pos);
+        realized += (t.px - avg) * sell;
+        pos -= sell;
+      }
+    });
+    return { realized: realized, pos: pos, avg: avg };
+  }
+
+  function renderReview() {
+    var pane = el('pane-review');
+    if (!pane) return;
+    var T = DATA.trades || [];
+    if (!T.length) {
+      pane.innerHTML = '<div class="card"><h2>复盘</h2><div class="note">交易明细只在本地私有版（<code>make build</code>）里构建，公开版不含。' +
+        '本地打开 platform/anker-platform.html 即可看到。</div></div>';
+      return;
+    }
+    var fx = S.pos.fx || 0.8526;
+    var asc = T.slice().sort(function (a, b) { return (a.d + a.t) < (b.d + b.t) ? -1 : 1; });
+    function cny(t) { return t.px * (t.mk === 'H' ? fx : 1); }
+    var bSh = 0, sSh = 0, bAmt = 0, sAmt = 0;
+    asc.forEach(function (t) {
+      if (t.side === '买') { bSh += t.sh; bAmt += t.sh * cny(t); }
+      else { sSh += t.sh; sAmt += t.sh * cny(t); }
+    });
+    var aAvg = avgCostStats(asc, 'A'), hAvg = avgCostStats(asc, 'H');
+    var aFifo = fifoStats(asc, 'A'), hFifo = fifoStats(asc, 'H');
+    var stockNow = valuate(N - 1).stock;
+    var turn = (bAmt + sAmt) / Math.max(1, stockNow);
+
+    var h = [];
+    h.push('<div class="card"><h2>安克一本账 <span class="tag">A 股 + 港股通合并（港币按 ' + fx.toFixed(4) + ' 折算）</span></h2>');
+    h.push('<div class="grid g4">');
+    h.push(kv('成交笔数', T.length + ' 笔', '买 ' + asc.filter(function (t) { return t.side === '买'; }).length + ' / 卖 ' + asc.filter(function (t) { return t.side === '卖'; }).length, ''));
+    h.push(kv('累计买入', money(bAmt), bSh + ' 股', ''));
+    h.push(kv('累计卖出', money(sAmt), sSh + ' 股', ''));
+    h.push(kv('换手', turn.toFixed(1) + ' 倍', '成交额 ÷ 当前持仓市值', turn > 8 ? 'amber' : ''));
+    h.push('</div></div>');
+
+    h.push('<div class="card"><h2>归因 <span class="tag">已实现＝移动均价法 · 胜率＝FIFO 配对</span></h2>');
+    h.push('<table><thead><tr><th>类型</th><th class="num">买入</th><th class="num">卖出</th><th class="num">闭合</th><th class="num">胜率</th><th class="num">盈亏比</th><th class="num">已实现</th><th class="num">盈利单</th><th class="num">亏损单</th></tr></thead><tbody>');
+    [['A 股波段', aAvg, aFifo], ['港股换仓', hAvg, hFifo]].forEach(function (row) {
+      var av = row[1], st = row[2];
+      var bsh = asc.filter(function (t) { return t.mk === row[0][0] && t.side === '买'; }).length;
+      h.push('<tr><td>' + row[0] + '</td>' +
+        '<td class="num">' + av.pos + ' 股在仓</td>' +
+        '<td class="num">' + (st.n ? st.n + ' 笔' : '—') + '</td>' +
+        '<td class="num">' + (st.n || '—') + '</td>' +
+        '<td class="num">' + (st.n ? pctp(st.rate, 0) : '—') + '</td>' +
+        '<td class="num">' + (st.n ? st.pf.toFixed(2) : '—') + '</td>' +
+        '<td class="num ' + cls(av.realized) + '">' + money(av.realized * (row[0][0] === 'H' ? fx : 1)) + '</td>' +
+        '<td class="num">' + (st.n ? st.holdWin.toFixed(0) + ' 天' : '—') + '</td>' +
+        '<td class="num ' + (st.n && st.holdLose > st.holdWin * 1.5 ? 'down' : '') + '">' + (st.n ? st.holdLose.toFixed(0) + ' 天' : '—') + '</td></tr>');
+    });
+    h.push('</tbody></table>');
+    if (aFifo.n && aFifo.holdLose > aFifo.holdWin * 1.5) {
+      h.push('<div class="warnbox" style="margin-top:12px">诊断：亏损单平均持有 <b>' + aFifo.holdLose.toFixed(0) + ' 天</b>，是盈利单（' +
+        aFifo.holdWin.toFixed(0) + ' 天）的 <b>' + (aFifo.holdLose / Math.max(1, aFifo.holdWin)).toFixed(1) + ' 倍</b>。' +
+        '这是处置效应——赚了就跑、亏了死扛。</div>');
+    }
+    h.push('<div class="hint">港股 6 笔全部是买入（换仓建仓），没有卖出，所以已实现为 0、胜率不适用。</div></div>');
+
+    h.push('<div class="card"><h2>逐笔明细 <span class="tag">最近 ' + Math.min(asc.length, 40) + ' / ' + asc.length + '</span></h2>');
+    h.push('<table><thead><tr><th>日期</th><th>方向</th><th class="num">价格</th><th class="num">股数</th><th>当时状态</th><th class="num">距MA20</th><th class="num">RSI</th><th class="num">AH溢价</th><th>备注</th></tr></thead><tbody>');
+    asc.slice().reverse().slice(0, 40).forEach(function (t) {
+      var i = idxOfDate(t.d);
+      var f = i >= 0 && t.mk === 'A' ? F[i] : null;
+      var d20 = f && f.ma20 ? B.c[i] / f.ma20 - 1 : null;
+      var prem = i >= 0 ? premAt(i) : null;
+      var note = '';
+      if (t.mk === 'H') note = '换仓';
+      else if (d20 != null && d20 > 0.08) note = '追高';
+      else if (f && f.rsi != null && f.rsi > 70) note = '超买买入';
+      h.push('<tr><td>' + t.d + '</td><td class="' + (t.side === '买' ? 'up' : 'down') + '">' + t.side +
+        (t.mk === 'H' ? ' H' : '') + '</td><td class="num">' + fmt(t.px) + '</td><td class="num">' + t.sh +
+        '</td><td>' + (t.mk === 'H' ? '港股通' : (f ? f.state : '—')) +
+        '</td><td class="num">' + (d20 == null ? '—' : pct(d20)) +
+        '</td><td class="num">' + (f && f.rsi != null ? f.rsi.toFixed(0) : '—') +
+        '</td><td class="num">' + (prem == null ? '—' : pct(prem)) +
+        '</td><td class="muted">' + note + '</td></tr>');
+    });
+    h.push('</tbody></table><div class="hint">「距MA20」「RSI」取成交当天 A 股收盘时的值（港股行留空）。' +
+      '备注「追高」= 距 20 日线超过 8%，与规则里 no_chase 同源。</div></div>');
+
+    pane.innerHTML = h.join('');
+  }
+
   function renderFinance() {
     var d = finData();
     var latestFin = (DATA.fin && DATA.fin.length) ? (DATA.fin[DATA.fin.length - 1].q || DATA.fin[DATA.fin.length - 1].d.slice(0, 7)) : '—';
@@ -2623,7 +2776,7 @@
   }
 
   function renderAll() {
-    renderHeader(); renderDecision(); renderMarket(); renderRules(); renderResearch(); renderNews(); renderFinance();
+    renderHeader(); renderDecision(); renderMarket(); renderRules(); renderResearch(); renderNews(); renderFinance(); renderReview();
     switchTab(S.tab);
   }
 

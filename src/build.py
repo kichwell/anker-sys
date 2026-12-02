@@ -6,6 +6,7 @@
 
 所有功能都在单个 HTML 里：无 CDN、无网络请求、无服务器依赖。
 """
+import csv
 import json
 import os
 from math import fsum
@@ -46,6 +47,24 @@ def _public_position(position: Dict) -> Dict:
     p.setdefault("_meta", {})["status"] = "DEMO"
     p["_meta"]["note"] = "公开演示版：持仓已清零。真实持仓只在本地 position.json 中。"
     return p
+
+
+def _load_trades():
+    path = os.path.join(ROOT, "config", "trades.csv")
+    if not os.path.exists(path):
+        return []
+    out = []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            try:
+                out.append({
+                    "d": r["日期"], "t": r["时间"], "side": r["方向"],
+                    "sh": int(r["股数"]), "px": float(r["成交价"]),
+                    "mk": (r.get("市场") or "A").strip(),
+                })
+            except (KeyError, ValueError):
+                continue
+    return out
 
 
 def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
@@ -135,6 +154,7 @@ def build(public: bool = False, check: bool = False, docs: bool = False) -> str:
         },
         "events": events,
         "ref": ref,
+        "trades": ([] if (public or docs) else _load_trades()),
         "fin": [{"d": f["date"], "q": f["qdate"], "l": f["label"], "rev": f["revenue"], "np": f["netprofit"],
                  "yr": f["yoy_rev"], "yn": f["yoy_np"], "gm": f["gross_margin"], "roe": f["roe"],
                  "eps": f["eps"], "bps": f["bps"]} for f in fin],
