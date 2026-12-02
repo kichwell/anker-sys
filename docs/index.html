@@ -173,6 +173,12 @@ details[open] summary:before{content:"▾ "}
 .list{font-size:12.5px;color:var(--tx2);line-height:1.8}
 .list b{color:var(--tx)}
 .mini-wrap{position:relative;cursor:crosshair}
+.rng{position:relative;height:22px;min-width:150px}
+.rng-track{position:absolute;left:0;right:0;top:9px;height:6px;border-radius:3px;background:#141c29}
+.rng-band{position:absolute;top:1px;height:22px;border-radius:6px;background:linear-gradient(90deg,rgba(47,208,122,.55),rgba(139,150,168,.28) 50%,rgba(255,90,104,.55));border:1px solid rgba(255,255,255,.07)}
+.rng-med{position:absolute;top:0;width:2px;height:24px;border-radius:1px;background:#e8edf6;box-shadow:0 0 6px rgba(232,237,246,.5)}
+.rng-z{position:absolute;top:7px;width:1px;height:10px;background:#3a4a63}
+.rng-lab{display:flex;justify-content:space-between;font-size:10px;color:#5f6b80;margin-top:2px}
 .mini-tip{position:absolute;pointer-events:none;background:#0c1119;border:1px solid var(--line2);border-radius:8px;padding:6px 9px;font-size:11.5px;color:var(--tx2);white-space:nowrap;opacity:0;transition:opacity .1s;z-index:5;box-shadow:0 6px 18px rgba(0,0,0,.5);transform:translate(-50%,-140%)}
 .mini-tip b{color:var(--tx)}
 .mini-cross{position:absolute;top:0;bottom:0;width:1px;border-left:1px dashed rgba(255,255,255,.55);opacity:0;pointer-events:none}
@@ -2504,7 +2510,125 @@ details[open] summary:before{content:"▾ "}
     return s.join('');
   }
 
-  var PROJ_H = 20;
+  /* ---------- 可复用交互图（研究/复盘，行情感） ---------- */
+  var KST = {};
+  function kState(id) { return KST[id] || (KST[id] = { span: 180, end: N }); }
+
+  function kDraw(id, cfg) {
+    var box = el(id); if (!box) return;
+    var st = kState(id);
+    var padL = 10, padR = (cfg.fwdN ? 124 : 62), padT = 14, padB = 34;
+    var W = box.clientWidth || 1080, HGT = cfg.H || 320;
+    var cw = W - padL - padR, ch = HGT - padT - padB;
+    var fwdN = cfg.fwdN || 0;
+    var start = Math.max(0, Math.min(N - 20, st.end - st.span));
+    var end = Math.min(N, start + st.span);
+    var futEnd = N - 1 + fwdN;
+    var x0 = end - 1, x1 = futEnd <= x0 ? x0 + 1 : futEnd;
+    var lo = Infinity, hi = -Infinity, k;
+    for (k = start; k < end; k++) { lo = Math.min(lo, B.l[k]); hi = Math.max(hi, B.h[k]); }
+    (cfg.fwd || []).forEach(function (p) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v); });
+    (cfg.markers || []).forEach(function (m) { if (m.i >= start && m.i < end) { lo = Math.min(lo, m.price); hi = Math.max(hi, m.price); } });
+    var pad = (hi - lo) * 0.06 || 0.5; lo -= pad; hi += pad;
+    function X(k) { return padL + (k - start) / Math.max(1, x1 - start) * cw; }
+    function Y(v) { return padT + (hi - v) / (hi - lo) * ch; }
+    var s = ['<svg viewBox="0 0 ' + W + ' ' + HGT + '" style="width:100%;height:' + HGT + 'px;display:block">'];
+    for (var g = 0; g <= 4; g++) {
+      var gv = lo + (hi - lo) * g / 4, gy = Y(gv);
+      s.push('<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (padL + cw) + '" y2="' + gy.toFixed(1) + '" stroke="#151d2a"/>');
+      s.push('<text x="' + (padL + cw + 8) + '" y="' + (gy + 4).toFixed(1) + '" fill="#5f6b80" font-size="10">' + fmt(gv) + '</text>');
+    }
+    var bw = Math.max(1.4, cw / Math.max(1, end - start) * 0.62);
+    for (k = start; k < end; k++) {
+      var up = B.c[k] >= B.o[k], col = up ? '#ff5a68' : '#2fd07a', xx = X(k);
+      s.push('<line x1="' + xx.toFixed(1) + '" y1="' + Y(B.h[k]).toFixed(1) + '" x2="' + xx.toFixed(1) + '" y2="' + Y(B.l[k]).toFixed(1) + '" stroke="' + col + '" stroke-width="1"/>');
+      var b1 = Y(Math.max(B.o[k], B.c[k])), b2 = Y(Math.min(B.o[k], B.c[k]));
+      s.push('<rect x="' + (xx - bw / 2).toFixed(1) + '" y="' + b1.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, b2 - b1).toFixed(1) + '" fill="' + col + '"/>');
+    }
+    [[F.ma20 || 'ma20', '#ffb020'], ['ma60', '#a78bfa']].forEach(function (pair) {
+      var key = pair[0] === 'ma20' ? 'ma20' : 'ma60', d = '';
+      for (k = start; k < end; k++) {
+        var v = F[k][key]; if (v == null) continue;
+        d += (d ? 'L' : 'M') + X(k).toFixed(1) + ',' + Y(v).toFixed(1);
+      }
+      if (d) s.push('<path d="' + d + '" fill="none" stroke="' + pair[1] + '" stroke-width="1.3" opacity=".9"/>');
+    });
+    // 状态色带
+    for (k = start; k < end; k++) {
+      var c2 = STATE_COLOR[F[k].state] || '#2a3446';
+      s.push('<rect x="' + X(k).toFixed(1) + '" y="' + (HGT - 18) + '" width="' + Math.max(1, cw / Math.max(1, end - start) + 0.5).toFixed(1) + '" height="3" fill="' + c2 + '"/>');
+    }
+    (cfg.bands || []).forEach(function (b) {
+      s.push('<polygon points="' + [X(N - 1), Y(b.hi), padL + cw, Y(b.hi), padL + cw, Y(b.lo), X(N - 1), Y(b.lo)].join(',') + '" fill="' + b.color + '" opacity="' + b.opacity + '"/>');
+    });
+    (cfg.fwd || []).forEach(function (p) {
+      var fx0 = X(N - 1), fx1 = padL + cw, fy0 = Y(B.c[N - 1]), fy1 = Y(p.v);
+      s.push('<path d="M' + fx0.toFixed(1) + ',' + fy0.toFixed(1) + ' Q' + ((fx0 + fx1) / 2).toFixed(1) + ',' + ((fy0 + fy1) / 2).toFixed(1) + ' ' + fx1.toFixed(1) + ',' + fy1.toFixed(1) + '" fill="none" stroke="' + p.col + '" stroke-width="' + (p.bold ? 1.8 : 1.2) + '" stroke-dasharray="5 4"/>');
+      s.push('<circle cx="' + fx1.toFixed(1) + '" cy="' + fy1.toFixed(1) + '" r="3" fill="' + p.col + '"/>');
+      s.push('<text x="' + (fx1 + 7).toFixed(1) + '" y="' + (fy1 - 2).toFixed(1) + '" fill="' + p.col + '" font-size="10" font-weight="600">' + (p.label || '') + '</text>');
+    });
+    var groups = {};
+    (cfg.markers || []).forEach(function (m) {
+      if (m.i < start || m.i >= end) return;
+      var key2 = m.i + m.side; groups[key2] = (groups[key2] || 0) + 1;
+      var mx = X(m.i) + (groups[key2] - 1) * 4, my = Y(m.price), buy = m.side === '买';
+      var c3 = buy ? '#ff5a68' : '#4da3ff', dy = buy ? 8 : -8;
+      var tri = buy ? [mx, my + dy, mx - 5, my + dy + 8, mx + 5, my + dy + 8] : [mx, my + dy, mx - 5, my + dy - 8, mx + 5, my + dy - 8];
+      s.push('<polygon points="' + tri.join(',') + '" fill="' + c3 + '" opacity=".95"/>');
+    });
+    [start, Math.floor((start + end) / 2), end - 1].forEach(function (k) {
+      var tx = Math.max(padL + 18, Math.min(padL + cw - 18, X(k)));
+      s.push('<text x="' + tx.toFixed(1) + '" y="' + (HGT - 4) + '" fill="#5f6b80" font-size="10" text-anchor="middle">' + B.d[k].slice(2) + '</text>');
+    });
+    if (fwdN) s.push('<text x="' + (padL + cw - 18).toFixed(1) + '" y="' + (HGT - 4) + '" fill="#7ea6cc" font-size="10" text-anchor="middle">+' + fwdN + '日</text>');
+    s.push('<line class="kx" x1="0" y1="' + padT + '" x2="0" y2="' + (HGT - 30) + '" stroke="#8ea0bd" stroke-dasharray="3 3" opacity="0"/>');
+    s.push('</svg>');
+    box.innerHTML = s.join('');
+    box._geo = { start: start, end: end, padL: padL, cw: cw, x1: x1 };
+    if (!box._bound) {
+      box._bound = true;
+      var drag = null;
+      box.onpointerdown = function (e) { drag = { x: e.clientX, s: kState(id).end }; box.setPointerCapture(e.pointerId); };
+      box.onpointermove = function (e) {
+        if (drag) {
+          var per = (box._geo.cw) / Math.max(1, box._geo.x1 - box._geo.start);
+          var shift = Math.round((e.clientX - drag.x) / per);
+          if (shift) { kState(id).end = Math.max(20, Math.min(N, drag.s - shift)); kDraw(id, cfg); }
+        }
+      };
+      box.onpointerup = box.onpointercancel = function () { drag = null; };
+      box.addEventListener('mousemove', function (e) {
+        if (drag) return;
+        var g = box._geo, svg = box.querySelector('svg'), ln = box.querySelector('.kx');
+        if (!g || !ln || !svg) return;
+        var r = svg.getBoundingClientRect();
+        var rel = (e.clientX - r.left) / r.width * (svg.viewBox.baseVal.width || 1080);
+        var k = Math.round(g.start + (rel - g.padL) / Math.max(1, g.cw) * (g.x1 - g.start));
+        k = Math.max(g.start, Math.min(g.end - 1, k));
+        var x = g.padL + (k - g.start) / Math.max(1, g.x1 - g.start) * g.cw;
+        ln.setAttribute('x1', x); ln.setAttribute('x2', x); ln.setAttribute('opacity', '0.55');
+      });
+      box.addEventListener('mouseleave', function () {
+        var ln = box.querySelector('.kx'); if (ln) ln.setAttribute('opacity', '0');
+      });
+      box.addEventListener('wheel', function (e) {
+        e.preventDefault();
+        var st2 = kState(id), dx = e.deltaX || 0, dy = e.deltaY || 0;
+        if (Math.abs(dx) > Math.abs(dy) || (e.shiftKey && dy)) {
+          var raw = Math.abs(dx) > Math.abs(dy) ? dx : dy, unit = e.deltaMode === 1 ? 16 : 1;
+          var per2 = Math.max(1, Math.round(st2.span * 0.03));
+          var step = Math.trunc(raw * unit / 40);
+          if (step) { st2.end = Math.max(20, Math.min(N, st2.end - step * per2)); kDraw(id, cfg); }
+          return;
+        }
+        var span = st2.span, ns = Math.round(span * (dy > 0 ? 1.18 : 0.85));
+        ns = Math.max(30, Math.min(N, ns));
+        if (ns !== span) { st2.span = ns; st2.end = Math.min(N, st2.end); kDraw(id, cfg); }
+      }, { passive: false });
+    }
+  }
+
+  var PROJ_H = 20, PROJ_CFG = null;
   function addTradingDays(dateStr, n) {
     var d = new Date(dateStr + 'T00:00:00'), left = n;
     while (left > 0) {
@@ -2552,6 +2676,7 @@ details[open] summary:before{content:"▾ "}
       { hi: close * (1 + d.q90), lo: close * (1 + d.q10), color: '#4da3ff', opacity: 0.06 },
       { hi: close * (1 + d.q75), lo: close * (1 + d.q25), color: '#4da3ff', opacity: 0.10 }
     ];
+    PROJ_CFG = { fwdN: PROJ_H, fwd: fwd, bands: bands, H: 320 };
     var labels = ['大跌 < −8%', '下跌 −8~−3%', '震荡 −3~+3%', '上涨 +3~8%', '大涨 > +8%'];
     var h = [];
     h.push('<div class="card"><h2>走势推演 <span class="tag">基于「' + F[i].state + ' × ' + (macdOf().dif[i] > macdOf().dea[i] ? 'MACD 多头' : 'MACD 空头') + '」历史 ' + d.n + ' 个样本</span></h2>');
@@ -2560,7 +2685,7 @@ details[open] summary:before{content:"▾ "}
       h.push('<button data-h="' + hh + '" class="' + (PROJ_H === hh ? 'on' : '') + '">' + hh + ' 个交易日</button>');
     });
     h.push('</div>');
-    h.push(priceChart({ from: from, to: i, fwdN: PROJ_H, fwd: fwd, bands: bands, ma20: true, H: 320 }));
+    h.push('<div id="projChart"></div>');
     h.push('<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:6px 0 14px" class="note">');
     h.push('<span>今天 ' + B.d[i] + ' · ' + fmt(close) + '</span>');
     h.push('<span>推演终点 ' + endDate + '（+' + PROJ_H + ' 个交易日）</span></div>');
@@ -2582,9 +2707,19 @@ details[open] summary:before{content:"▾ "}
     var sf = RES.stateForward, es = RES.episodeSummary, rp = RES.replay, h = [];
     h.push(projectionCard());
     h.push('<div class="card"><h2>状态 → 未来 20 日收益</h2>');
-    h.push('<table><thead><tr><th>状态</th><th class="num">样本</th><th class="num">均值</th><th class="num">中位</th><th class="num">胜率</th><th class="num">P25</th><th class="num">P75</th></tr></thead><tbody>');
+    var gLo = 0, gHi = 0;
+    sf.forEach(function (r) { gLo = Math.min(gLo, r.p25); gHi = Math.max(gHi, r.p75); });
+    var span = (gHi - gLo) || 1;
+    function pos(v) { return (v - gLo) / span * 100; }
+    h.push('<table><thead><tr><th>状态</th><th class="num">样本</th><th class="num">均值</th><th class="num">中位</th><th class="num">胜率</th><th style="min-width:190px">常态区间（中间一半）</th></tr></thead><tbody>');
     sf.forEach(function (r) {
-      h.push('<tr><td>' + r.state + '</td><td class="num">' + r.n + '</td><td class="num ' + cls(r.mean) + '">' + pct(r.mean) + '</td><td class="num">' + pct(r.median) + '</td><td class="num">' + pctp(r.hit, 0) + '</td><td class="num muted">' + pct(r.p25) + '</td><td class="num muted">' + pct(r.p75) + '</td></tr>');
+      var l = pos(r.p25), w = Math.max(1.5, pos(r.p75) - l), m = pos(r.median);
+      h.push('<tr><td>' + r.state + '</td><td class="num">' + r.n + '</td><td class="num ' + cls(r.mean) + '">' + pct(r.mean) + '</td><td class="num">' + pct(r.median) + '</td><td class="num">' + pctp(r.hit, 0) + '</td>' +
+        '<td><div class="rng"><div class="rng-track"></div>' +
+        '<div class="rng-z" style="left:' + pos(0).toFixed(1) + '%"></div>' +
+        '<div class="rng-band" style="left:' + l.toFixed(1) + '%;width:' + w.toFixed(1) + '%"></div>' +
+        '<div class="rng-med" style="left:' + m.toFixed(1) + '%"></div></div>' +
+        '<div class="rng-lab"><span>' + pct(r.p25) + '</span><span>' + pct(r.p75) + '</span></div></td></tr>');
     });
     h.push('</tbody></table><div class="hint">P25 / P75＝把历史样本的 20 日收益从小到大排队，取 25% 和 75% 位置的值：P25 表示四分之一的情况比它更差，P75 表示四分之一的情况比它更好。两者之间＝中间一半的样本，也就是「常态范围」。' +
       '均值会被极端值拉偏，中位和 P25~P75 更能代表通常会发生什么 —— 而它们全都很宽，说明技术状态几乎没有预测力，所以系统只管仓位、不管方向。</div></div>');
@@ -2627,6 +2762,7 @@ details[open] summary:before{content:"▾ "}
     }
     h.push('</div>');
     el('pane-research').innerHTML = h.join('');
+    kDraw('projChart', PROJ_CFG || {});
     var ps = el('projSeg');
     if (ps) ps.onclick = function (e) {
       var b = e.target.closest('button'); if (!b) return;
@@ -3089,7 +3225,7 @@ details[open] summary:before{content:"▾ "}
       if (mi >= 0) marks.push({ i: mi, price: t.px, side: t.side });
     });
     h.push('<div class="card"><h2>买卖点 <span class="tag">A 股 · 红=买 蓝=卖</span></h2>');
-    h.push(priceChart({ from: mFrom, to: N - 1, markers: marks, ma20: true, H: 320, padR: 24 }));
+    h.push('<div id="reviewChart"></div>');
     h.push('<div class="hint" style="margin-top:8px">共 ' + marks.length + ' 个 A 股买卖点。港股 6 笔建仓不在 A 股走势上，见下表。</div></div>');
 
     h.push('<div class="card"><h2>逐笔明细 <span class="tag">' + Math.min(rows.length, 40) + ' / ' + rows.length + '</span></h2>');
@@ -3116,6 +3252,7 @@ details[open] summary:before{content:"▾ "}
       '「之后20日」是这笔成交后 20 个交易日的涨跌——卖后跌=卖对，买后涨=买对。评价只做归因，不是打分。</div></div>');
 
     pane.innerHTML = h.join('');
+    kDraw('reviewChart', { markers: marks, H: 320 });
   }
 
   function renderFinance() {
@@ -3212,6 +3349,8 @@ details[open] summary:before{content:"▾ "}
     switchTab(b.getAttribute('data-tab'));
   };
   window.addEventListener('resize', function () {
+    if (S.tab === 'research' && el('projChart')) { renderResearch(); return; }
+    if (S.tab === 'review' && el('reviewChart')) { renderReview(); return; }
     if (S.tab === 'market') {
       renderChart(true);
       paintCursor();
