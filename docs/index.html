@@ -1302,11 +1302,20 @@ details[open] summary:before{content:"▾ "}
       var a = ser();
       var span = VIEW.end - VIEW.start;
       var dx = e.deltaX || 0, dy = e.deltaY || 0;
-      // 水平滚动（MX Master 拇指滚轮 / 触控板横滑）= 平移时间轴，不缩放
-      if (Math.abs(dx) > Math.abs(dy)) {
-        var step = Math.round(dx / 100 * Math.max(1, span * 0.08));
+      // 横向滚动 → 平移时间轴。三种来源都要覆盖：
+      //   1) 真 deltaX（触控板横滑、部分驱动的拇指滚轮）
+      //   2) macOS 把横向滚动映射成 shift + 纵向滚轮（Logi Options+ 常见）
+      //   3) deltaMode=1（按行）与平滑滚动产生的小增量，用累加器消化
+      var isH = Math.abs(dx) > Math.abs(dy) || (e.shiftKey && dy !== 0);
+      if (isH) {
+        var raw = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+        var unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 100 : 1);
+        _hacc += raw * unit;
+        var step = Math.trunc(_hacc / 40);
         if (!step) return;
-        var ns = Math.max(0, Math.min(a.length - span, VIEW.start + step));
+        _hacc -= step * 40;
+        var per = Math.max(1, Math.round(span * 0.03));
+        var ns = Math.max(0, Math.min(a.length - span, VIEW.start + step * per));
         if (ns === VIEW.start) return;
         VIEW.start = ns;
         VIEW.end = ns + span;
@@ -1330,6 +1339,7 @@ details[open] summary:before{content:"▾ "}
     wrap.addEventListener('wheel', wrap._wheel, { passive: false });
   }
 
+  var _hacc = 0;
   var _dt = null;
   function scheduleDecision() {
     if (_dt) return;
@@ -3181,6 +3191,20 @@ details[open] summary:before{content:"▾ "}
         var movedForward = VIEW.start > start0 - 1 && (VIEW.end - VIEW.start) === span0;
         setRange(); renderChart(false);
         return movedBack && movedForward;
+      } catch (e) { return false; }
+    })(), '');
+    ok('Shift+滚轮 / 按行滚动 同样平移不缩放', (function () {
+      try {
+        S.tf = 'D'; S.market = 'A'; setRange(); renderChart(false);
+        var wrap = el('chartWrap'), r = wrap.getBoundingClientRect();
+        var span0 = VIEW.end - VIEW.start, start0 = VIEW.start;
+        wrap.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, deltaX: 0, shiftKey: true, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true }));
+        var backOk = VIEW.start < start0 && (VIEW.end - VIEW.start) === span0;
+        var start1 = VIEW.start;
+        wrap.dispatchEvent(new WheelEvent('wheel', { deltaX: -3, deltaMode: 1, clientX: r.left + 600, clientY: r.top + 150, bubbles: true, cancelable: true }));
+        var lineOk = VIEW.start < start1 && (VIEW.end - VIEW.start) === span0;
+        setRange(); renderChart(false);
+        return backOk && lineOk;
       } catch (e) { return false; }
     })(), '');
     ok('拖动可平移多根K线', (function () {
