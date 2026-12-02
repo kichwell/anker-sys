@@ -19,4 +19,3 @@ __pycache__/
 
 # 本地凭证（含 repo+workflow 权限），绝不入库
 .secrets/
-config/trades.csv
