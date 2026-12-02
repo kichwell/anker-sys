@@ -1164,7 +1164,8 @@
     var pts = d.pts, pre = d.pre || pts[0].c, last = pts[pts.length - 1].c;
     var chg = d.pre ? last / d.pre - 1 : null;
     var col = chg == null ? '#4da3ff' : (chg >= 0 ? '#ff5a68' : '#2fd07a');
-    var W = box.clientWidth || 520, HGT = 218, padL = 14, padR = 54, padT = 14, padB = 26;
+    var compact = window.innerWidth < 760;
+    var W = box.clientWidth || 520, HGT = compact ? 132 : 218, padL = 14, padR = 54, padT = 14, padB = 24;
     var cw = W - padL - padR, ch = HGT - padT - padB;
     var dev = 0;
     pts.forEach(function (p) { dev = Math.max(dev, Math.abs(p.c - pre), p.avg == null ? 0 : Math.abs(p.avg - pre)); });
@@ -1753,15 +1754,6 @@
     var mk = S.market;
     var h = [];
     h.push('<div id="posCard">' + positionCardHTML() + '</div>');
-    h.push('<div class="card"><h2>今日分时 <span class="tag">A/H 对照 · 分钟线</span></h2>');
-    h.push('<div class="intra-grid">');
-    Object.keys(INTRA_MARKETS).forEach(function (key) {
-      var market = INTRA_MARKETS[key];
-      h.push('<section class="intra-panel" aria-labelledby="intraHeading' + key + '">');
-      h.push('<h3 id="intraHeading' + key + '">' + market.label + ' <span>' + market.unit + '</span></h3>');
-      h.push('<div id="intraBox' + key + '"></div></section>');
-    });
-    h.push('</div></div>');
     h.push('<div class="card"><h2>' + (mk === 'A' ? '安克创新 A 股 300866' : '安克创新 H 股 00668.HK') + ' <span class="tag">' + (mk === 'A' ? '前复权' : 'HKD') + '</span></h2>');
     h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px">');
     h.push('<div class="seg" id="tfSeg">');
@@ -2522,11 +2514,13 @@
   tickClock();
   setInterval(tickClock, 1000);
   loadFreshness();
+  Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
+  loadIntradayBox();
   loadLive();
   setInterval(function () { if (!document.hidden) loadLive(); }, 60000);
-  setInterval(function () { if (!document.hidden && S.tab === 'market') loadIntradayBox(); }, 20000);
+  setInterval(function () { if (!document.hidden) loadIntradayBox(); }, 20000);
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && S.tab === 'market') { loadLive(); loadIntradayBox(); }
+    if (!document.hidden) { loadLive(); loadIntradayBox(); }
   });
   setInterval(function () { if (!document.hidden && S.tab === 'news') loadNewsLive(); }, 3600000);
 
