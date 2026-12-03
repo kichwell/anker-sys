@@ -903,6 +903,26 @@
       }
     }
 
+    if (S.trades) {
+      var tix = tradeIndex();
+      for (var tk = i0; tk < i1; tk++) {
+        var tlist = tix[B.d[tk]];
+        if (!tlist) continue;
+        tlist.forEach(function (t, j) {
+          var my = Yof(t.px);
+          if (my < padT - 4 || my > padT + ch + 4) return;
+          var buy = t.side === '买', mx = chartX(tk) + j * 5;
+          var col = buy ? '#ff5a68' : '#4da3ff', dy = buy ? 9 : -9;
+          var tri = buy
+            ? [mx, my + dy, mx - 6, my + dy + 10, mx + 6, my + dy + 10]
+            : [mx, my + dy, mx - 6, my + dy - 10, mx + 6, my + dy - 10];
+          s.push('<polygon points="' + tri.join(',') + '" fill="' + col + '" stroke="#0b0f16" stroke-width="1" opacity=".95"/>');
+          if (cw / Math.max(1, i1 - i0) > 3.2) {
+            s.push('<text x="' + mx + '" y="' + (my + dy + (buy ? 8 : -3)) + '" fill="#0b0f16" font-size="8.5" font-weight="700" text-anchor="middle">' + (buy ? '买' : '卖') + '</text>');
+          }
+        });
+      }
+    }
     var ck = idxOfDaily(S.idx);
     if (ck >= i0 && ck < i1) {
       s.push('<line id="xh" x1="' + Xof(ck) + '" y1="' + padT + '" x2="' + Xof(ck) + '" y2="' + (ry + rh) + '" stroke="#ffffff" stroke-width="1" stroke-dasharray="3 3" opacity=".55"/>');
@@ -1797,12 +1817,23 @@
       '<div class="bar"><i style="width:' + Math.min(100, cur * 100) + '%;background:' + color + '"></i><span class="tgt" style="left:' + (tgt * 100) + '%"></span></div></div>';
   }
 
+  var TRADE_IDX = null;
+  function tradeIndex() {
+    if (TRADE_IDX) return TRADE_IDX;
+    TRADE_IDX = {};
+    (DATA.trades || []).forEach(function (t) {
+      if (t.mk !== 'A') return;
+      (TRADE_IDX[t.d] = TRADE_IDX[t.d] || []).push(t);
+    });
+    return TRADE_IDX;
+  }
+
   /* ================= 渲染：行情 ================= */
   function renderMarket() {
     var mk = S.market;
     var h = [];
     h.push('<div id="posCard">' + positionCardHTML() + '</div>');
-    h.push('<div class="card"><h2>' + (mk === 'A' ? '安克创新 A 股 300866' : '安克创新 H 股 00668.HK') + ' <span class="tag">' + (mk === 'A' ? '前复权' : 'HKD') + '</span></h2>');
+    h.push('<div class="card" id="chartCard"><h2>' + (mk === 'A' ? '安克创新 A 股 300866' : '安克创新 H 股 00668.HK') + ' <span class="tag">' + (mk === 'A' ? '前复权' : 'HKD') + '</span></h2>');
     h.push('<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:10px">');
     h.push('<div class="seg" id="tfSeg">');
     [['D', '日K'], ['W', '周K'], ['M', '月K'], ['Y', '年K']].forEach(function (t) {
@@ -2940,6 +2971,7 @@
     h.push(kv('换手', turn.toFixed(1) + ' 倍', '成交额 ÷ 当前持仓市值', turn > 8 ? 'amber' : ''));
     h.push('</div></div>');
 
+    h.push('<div id="reviewChartHost"></div>');
     h.push('<div class="card"><h2>归因 <span class="tag">已实现＝移动均价法 · 胜率＝FIFO 配对</span></h2>');
     h.push('<table><thead><tr><th>类型</th><th class="num">买入</th><th class="num">卖出</th><th class="num">闭合</th><th class="num">胜率</th><th class="num">盈亏比</th><th class="num">已实现</th><th class="num">盈利单</th><th class="num">亏损单</th></tr></thead><tbody>');
     [['A 股波段', aAvg, aFifo], ['港股换仓', hAvg, hFifo]].forEach(function (row) {
@@ -3042,12 +3074,16 @@
     h.push('<div class="hint">「累计盈亏」= 该笔成交后「已实现 + 当时浮盈」，成本用移动加权平均法（与券商的摊薄成本口径不同，数值会有差异）。' +
       '「之后20日」是这笔成交后 20 个交易日的涨跌——卖后跌=卖对，买后涨=买对。评价只做归因，不是打分。</div></div>');
 
+    var moved = el('chartCard');
+    var inReview = moved && moved.parentNode && moved.parentNode.id === 'reviewChartHost';
+    if (inReview) moved.parentNode.removeChild(moved);
     pane.innerHTML = h.join('');
+    if (inReview) { var host2 = el('reviewChartHost'); if (host2) host2.appendChild(moved); }
     if (!KST.reviewChart) {
       var firstIdx = idxOfDate(asc[0].d);
       KST.reviewChart = { start: Math.max(0, firstIdx - 130), end: N };
     }
-    kDraw('reviewChart', { markers: marks, H: 320 });
+
   }
 
   function renderFinance() {
@@ -3131,6 +3167,32 @@
     Array.prototype.forEach.call(document.querySelectorAll('.pane'), function (p) {
       p.classList.toggle('active', p.id === 'pane-' + t);
     });
+    if (t === 'review') {
+      var c0 = el('chartCard'), host = el('reviewChartHost');
+      if (c0 && host && c0.parentNode !== host) {
+        c0._home = c0.parentNode; c0._next = c0.nextSibling;
+        host.appendChild(c0);
+      }
+      S.trades = true;
+      if (!S.reviewView) {
+        S.reviewView = true;
+        var fa = (DATA.trades || []).filter(function (x) { return x.mk === 'A'; })[0];
+        var fi = fa ? idxOfDate(fa.d) : Math.max(0, N - 400);
+        VIEW.start = Math.max(0, fi - 20);
+        VIEW.end = N;
+      }
+      S.tab = t;
+      renderChart(true);
+      return;
+    }
+    if (S.trades) {
+      S.trades = false;
+      var c1 = el('chartCard');
+      if (c1 && c1._home && document.contains(c1._home)) {
+        if (c1._next && c1._next.parentNode === c1._home) c1._home.insertBefore(c1, c1._next);
+        else c1._home.appendChild(c1);
+      }
+    }
     if (t === 'market') {
       renderChart();
       Object.keys(INTRA_MARKETS).forEach(renderIntradayBox);
