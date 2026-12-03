@@ -1134,7 +1134,14 @@
       extra = '<br>折人民币 ¥' + fmt(b.c * (LIVE.ok && LIVE.fx ? LIVE.fx : S.pos.fx)) + ' ｜ AH ' + pct(premAt(b.ref));
     }
     updateMetricReadout(b);
-    tip.innerHTML = '<b>' + b.d + '</b><br>收 ' + fmt(b.c) + ' <span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' +
+    var tinfo = '';
+    if (S.trades) {
+      var tl = (tradeIndex()[b.d] || []);
+      tl.forEach(function (t) {
+        tinfo += '<br><b class="' + (t.side === '买' ? 'up' : 'down') + '">' + t.side + ' ' + t.sh + ' 股 @ ' + fmt(t.px) + '</b>';
+      });
+    }
+    tip.innerHTML = '<b>' + b.d + '</b><br>收 ' + fmt(b.c) + ' <span class="' + cls(chg) + '">' + pct(chg, 2) + '</span>' + tinfo +
       '<br>高 ' + fmt(b.h) + ' 低 ' + fmt(b.l) + extra +
       '<br><span class="muted">双击看当天分时</span>';
     tip.style.opacity = 1;
@@ -1861,9 +1868,6 @@
 
     h.push('<div id="valBox"></div>');
     h.push('<div class="card"><h2>当日数据</h2><div id="dayStats"></div></div>');
-    h.push('<div id="intraOverlay"><div class="intra-card">');
-    h.push('<div class="intra-head"><b id="intraTitle"></b><button class="btn sm ghost" id="intraClose">返回</button></div>');
-    h.push('<div id="intraBody"></div></div></div>');
 
     el('pane-market').innerHTML = h.join('');
     setRange();
@@ -1903,10 +1907,6 @@
     var bl = el('btnLatest');
     if (bl) bl.onclick = function () { S.idx = N - 1; setRange(); renderChart(); renderDayStats(); renderValuation(); renderHeader(); renderDecision(); };
 
-    var ic = el('intraClose');
-    if (ic) ic.onclick = closeIntraday;
-    var ov = el('intraOverlay');
-    if (ov) ov.onclick = function (e) { if (e.target === ov) closeIntraday(); };
 
     bindPositionEditor();
   }
@@ -3239,6 +3239,13 @@
   setInterval(function () { if (!document.hidden && S.tab === 'news') loadNewsLive(); }, 3600000);
 
   // 暴露给外部自检
+  (function bindIntraOverlay() {
+    var ic = el('intraClose');
+    if (ic) ic.onclick = closeIntraday;
+    var ov = el('intraOverlay');
+    if (ov) ov.onclick = function (e) { if (e.target === ov) closeIntraday(); };
+  })();
+
   (function bindValRange() {
     var pane = el('pane-market');
     if (!pane) return;
